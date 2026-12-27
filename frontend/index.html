@@ -3,172 +3,287 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GIS Smart Waste Route Optimizer & Live Tracker</title>
+  <title>GIS Smart Waste Route Optimizer</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header>
-    <h1>GIS-Based Smart Waste Collection Route Optimizer</h1>
-    <div>
-      <span id="cutoffBadge" class="badge" style="background:#16a34a;">WINDOW OPEN (Pre-6:00 AM)</span>
+  <header class="demo-header">
+    <a href="index.html" class="brand">
+      <span class="brand-mark">SW</span>
+      <span class="brand-text">
+        <span class="brand-title">Smart Waste GIS</span>
+        <span class="brand-sub">Route Optimization Workspace</span>
+      </span>
+    </a>
+
+    <nav class="nav-pills" aria-label="Primary navigation">
+      <a href="index.html" class="nav-pill active">Demo</a>
+      <a href="admin.html" class="nav-pill">Operations</a>
+      <a href="citizen.html" class="nav-pill">Citizen</a>
+    </nav>
+
+    <div class="demo-header-actions">
+      <span id="cutoffBadge" class="badge badge-open">Window Open · Pre-6 AM</span>
     </div>
   </header>
 
-  <div class="workspace">
-    <!-- LEFT PANEL: CITIZEN DAILY DEMAND & MAP CLICK CONTROLS -->
-    <div class="panel">
-      <h2>1. Panel Demo: Map Click Mode</h2>
-      <div class="card">
-        <div class="btn-group">
-          <button id="modeAddPin" class="btn-secondary active" onclick="setMapMode('ADD_PIN')">+ Add House Pin</button>
-          <button id="modeMoveDepot" class="btn-secondary" onclick="setMapMode('MOVE_DEPOT')">Move Depot</button>
-        </div>
-        <label>Default Waste Type for New Pin</label>
-        <select id="newPinStream">
-          <option value="WET">Wet / Organic (25 kg)</option>
-          <option value="DRY">Dry / Recyclable (18 kg)</option>
-          <option value="SANITARY">Sanitary / Hazardous (12 kg)</option>
-        </select>
-        <div class="btn-group">
-          <button class="btn-secondary" onclick="clearAllPins()">Clear All Pins</button>
-          <button class="btn-warn" onclick="toggleCutoff()">Toggle 6 AM Lock</button>
-        </div>
-        <p style="font-size:0.75rem; color:#94a3b8;">Click anywhere on the map to snap a checkpoint onto the real OSM road network.</p>
-      </div>
-
-      <h2>2. Citizen Daily App (Yes / No)</h2>
-      <div class="card">
-        <label>Select Household</label>
-        <select id="citizenHouseSelect"></select>
-        <label>Waste Stream Category</label>
-        <select id="citizenStreamSelect">
-          <option value="WET">Wet / Organic</option>
-          <option value="DRY">Dry / Recyclable</option>
-          <option value="SANITARY">Sanitary / Hazardous</option>
-        </select>
-        <div class="btn-group">
-          <button class="btn-yes" onclick="submitCitizenStatus(true)">YES (Put Out)</button>
-          <button class="btn-no" onclick="submitCitizenStatus(false)">NO (Skip Today)</button>
-        </div>
-      </div>
-
-      <h2>Registered Households (<span id="houseCount">0</span>)</h2>
-      <div class="card" id="houseList" style="max-height: 240px; overflow-y: auto;"></div>
-    </div>
-
-    <!-- CENTER: INTERACTIVE LEAFLET GIS MAP -->
-    <div id="map"></div>
-
-    <!-- RIGHT PANEL: SOLVER, LIVE GPS TRACKER & KPI AUDIT -->
-    <div class="panel panel-right">
-      <h2>3. CVRP Optimization Engine</h2>
-      <div class="card">
-        <div class="btn-group">
-          <div>
-            <label>Fleet Trucks (K)</label>
-            <input type="number" id="numVehicles" value="2" min="1" max="6" />
+  <div class="demo-workspace">
+    <!-- LEFT PANEL: MAP CONTROLS & HOUSEHOLD CONFIRMATIONS -->
+    <aside class="panel" aria-label="Map controls and households">
+      <section class="panel-section">
+        <h2>Map Controls</h2>
+        <div class="card">
+          <div class="segmented" role="group" aria-label="Map interaction mode">
+            <button id="modePan" type="button" class="active" onclick="setMapMode('PAN')">Pan</button>
+            <button id="modeAddPin" type="button" onclick="setMapMode('ADD_PIN')">+ Add Pin</button>
+            <button id="modeMoveDepot" type="button" onclick="setMapMode('MOVE_DEPOT')">Move Depot</button>
           </div>
           <div>
-            <label>Capacity (kg)</label>
-            <input type="number" id="truckCapacity" value="120" min="30" max="5000" />
+            <label for="newPinStream">Default waste type for new pin</label>
+            <select id="newPinStream">
+              <option value="WET">Wet / Organic · 25 kg</option>
+              <option value="DRY">Dry / Recyclable · 18 kg</option>
+              <option value="SANITARY">Sanitary / Hazardous · 12 kg</option>
+            </select>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleCutoff()">Toggle 6 AM Lock</button>
+            <button type="button" class="btn btn-danger btn-sm" onclick="clearAllPins()">Clear Pins</button>
+          </div>
+          <p class="form-hint" style="margin-top:0;">
+            Select <strong>+ Add Pin</strong> and click anywhere on the map to snap a stop to the road network.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Citizen Quick Confirm</h2>
+        <div class="card">
+          <div>
+            <label for="citizenHouseSelect">Household</label>
+            <select id="citizenHouseSelect"></select>
+          </div>
+          <div>
+            <label for="citizenStreamSelect">Waste stream</label>
+            <select id="citizenStreamSelect">
+              <option value="WET">Wet / Organic</option>
+              <option value="DRY">Dry / Recyclable</option>
+              <option value="SANITARY">Sanitary / Hazardous</option>
+            </select>
+          </div>
+          <div class="btn-group">
+            <button type="button" class="btn-yes" onclick="submitCitizenStatus(true)">Yes · Put Out</button>
+            <button type="button" class="btn-no" onclick="submitCitizenStatus(false)">No · Skip Today</button>
           </div>
         </div>
-        <button class="btn-primary" style="width:100%; padding:10px;" onclick="runOptimization()">
-          ⚡ Generate Optimized Routes
-        </button>
-      </div>
+      </section>
 
-      <h2>4. Live GPS Vehicle Tracker</h2>
-      <div class="card">
-        <div class="btn-group">
-          <button class="btn-yes" onclick="startLiveTracker()">▶ Start Live GPS</button>
-          <button class="btn-no" onclick="stopLiveTracker()">■ Stop Tracker</button>
-        </div>
-        <div id="trackerStatus" style="font-size:0.8rem; color:#cbd5e1;">
-          Optimize routes first to start live truck tracking.
-        </div>
-        <div id="proximityAlerts"></div>
-      </div>
+      <section class="panel-section">
+        <h2>Households (<span id="houseCount">0</span>)</h2>
+        <div class="card house-list" id="houseList"></div>
+      </section>
+    </aside>
 
-      <h2>5. Baseline vs. Optimized Audit</h2>
-      <div class="card" id="kpiSection">
-        <p style="font-size:0.8rem; color:#94a3b8;">Click "Generate Optimized Routes" to view savings.</p>
+    <!-- CENTER: LIGHT CLASSIC LEAFLET MAP -->
+    <div class="map-wrap">
+      <div id="map" aria-label="Interactive waste collection map"></div>
+      <div id="mapModeBanner" class="map-mode-pill" role="status" aria-live="polite">
+        <span id="mapModeText">Click the map to place a pin</span>
+        <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 8px;" onclick="setMapMode('PAN')">Done</button>
       </div>
-
-      <h2>Per-Vehicle Itineraries</h2>
-      <div id="routesList"></div>
+      <div class="map-legend" aria-label="Map legend">
+        <span class="legend-dot"><i style="background:#b45309;"></i>Depot</span>
+        <span class="legend-dot"><i style="background:#64748b;"></i>Transfer</span>
+        <span class="legend-dot"><i style="background:#15803d;"></i>Pickup (Yes)</span>
+        <span class="legend-dot"><i style="background:#cbd5e1;"></i>Skipped (No)</span>
+      </div>
     </div>
+
+    <!-- RIGHT PANEL: OPTIMIZATION, TRACKER & AUDIT -->
+    <aside class="panel panel-right" aria-label="Optimization and tracking">
+      <section class="panel-section">
+        <h2>Route Optimization</h2>
+        <div class="card">
+          <div class="form-row">
+            <div>
+              <label for="numVehicles">Fleet trucks</label>
+              <input type="number" id="numVehicles" value="2" min="1" max="6" />
+            </div>
+            <div>
+              <label for="truckCapacity">Capacity (kg)</label>
+              <input type="number" id="truckCapacity" value="120" min="30" max="5000" />
+            </div>
+          </div>
+          <button id="optimizeBtn" type="button" class="btn btn-primary btn-lg" style="width:100%;" onclick="runOptimization()">
+            Generate Optimized Routes
+          </button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Simulated GPS Tracker</h2>
+        <div class="card">
+          <div class="btn-group">
+            <button type="button" class="btn-yes" onclick="startLiveTracker()">▶ Start GPS</button>
+            <button type="button" class="btn-no" onclick="stopLiveTracker()">■ Stop</button>
+          </div>
+          <div id="trackerStatus" class="form-hint" style="margin-top:0; color:var(--ink-secondary);">
+            Optimize routes first to start simulated truck tracking.
+          </div>
+          <div id="proximityAlerts"></div>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Performance Summary</h2>
+        <div class="card" id="kpiSection">
+          <p class="form-hint" style="margin-top:0;">
+            Run route optimization to compare baseline vs. optimized distance, fuel, and emissions.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Vehicle Itineraries</h2>
+        <div id="routesList" style="display:flex; flex-direction:column; gap:8px;"></div>
+      </section>
+    </aside>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const API = "http://127.0.0.1:8000/api";
-    let mapMode = "ADD_PIN";
-    let state = { depot: null, checkpoints: [], cutoff_frozen: false, latest_solution: null };
-    let markersLayer = L.layerGroup();
-    let routesLayer = L.layerGroup();
-    let trucksLayer = L.layerGroup();
+    const API = (window.location.port === "5500" || window.location.protocol === "file:")
+      ? "http://127.0.0.1:8000/api"
+      : "/api";
+
+    let mapMode = "PAN";
+    let state = { depot: null, transfer: null, checkpoints: [], cutoff_frozen: false, latest_solution: null };
     let trackerInterval = null;
 
-    // Initialize Leaflet Map centered on Yelahanka, Bengaluru
-    const map = L.map("map").setView([13.1015, 77.5975], 15);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "&copy; OpenStreetMap contributors"
+    function esc(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function apiFetch(path, options = {}) {
+      const res = await fetch(`${API}${path}`, options);
+      let body = {};
+      try { body = await res.json(); } catch (_) {}
+      if (!res.ok) {
+        let detail = body.detail || body.message || `HTTP ${res.status}`;
+        if (Array.isArray(detail)) detail = detail.map(d => d.msg || d).join("; ");
+        throw new Error(detail);
+      }
+      return body;
+    }
+
+    function setStatus(message, isError = false) {
+      const el = document.getElementById("trackerStatus");
+      el.textContent = message;
+      el.style.color = isError ? "var(--danger)" : "var(--ink-secondary)";
+    }
+
+    // Light, crisp classic map centered on Yelahanka, Bengaluru
+    const map = L.map("map", { zoomControl: true }).setView([13.1015, 77.5975], 15);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
     }).addTo(map);
-    markersLayer.addTo(map);
-    routesLayer.addTo(map);
-    trucksLayer.addTo(map);
+
+    const markersLayer = L.layerGroup().addTo(map);
+    const routesLayer = L.layerGroup().addTo(map);
+    const trucksLayer = L.layerGroup().addTo(map);
 
     function setMapMode(mode) {
       mapMode = mode;
+      document.getElementById("modePan").classList.toggle("active", mode === "PAN");
       document.getElementById("modeAddPin").classList.toggle("active", mode === "ADD_PIN");
       document.getElementById("modeMoveDepot").classList.toggle("active", mode === "MOVE_DEPOT");
+
+      const banner = document.getElementById("mapModeBanner");
+      const text = document.getElementById("mapModeText");
+      const mapEl = document.getElementById("map");
+
+      if (mode === "ADD_PIN") {
+        text.textContent = "Click anywhere on the map to add a household pin";
+        banner.classList.add("visible");
+        mapEl.style.cursor = "crosshair";
+      } else if (mode === "MOVE_DEPOT") {
+        text.textContent = "Click anywhere on the map to relocate the depot";
+        banner.classList.add("visible");
+        mapEl.style.cursor = "crosshair";
+      } else {
+        banner.classList.remove("visible");
+        mapEl.style.cursor = "";
+      }
     }
 
-    // Handle Map Clicks to Add Manual Checkpoints or Move Depot
     map.on("click", async (e) => {
+      if (mapMode === "PAN") return;
       const { lat, lng } = e.latlng;
-      if (mapMode === "ADD_PIN") {
-        const stream = document.getElementById("newPinStream").value;
-        const demandMap = { WET: 25.0, DRY: 18.0, SANITARY: 12.0 };
-        await fetch(`${API}/checkpoints`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            lat, lon: lng, confirmed_yes: true,
-            waste_stream: stream, demand_kg: demandMap[stream]
-          })
-        });
-      } else {
-        await fetch(`${API}/depot?lat=${lat}&lon=${lng}`, { method: "POST" });
+      try {
+        if (mapMode === "ADD_PIN") {
+          const stream = document.getElementById("newPinStream").value;
+          const demandMap = { WET: 25.0, DRY: 18.0, SANITARY: 12.0 };
+          await apiFetch("/checkpoints", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              lat, lon: lng, confirmed_yes: true,
+              waste_stream: stream, demand_kg: demandMap[stream]
+            })
+          });
+          setStatus(`Added ${stream.toLowerCase()} pickup pin.`);
+        } else if (mapMode === "MOVE_DEPOT") {
+          await apiFetch("/depot", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ lat, lon: lng })
+          });
+          setStatus("Depot relocated successfully.");
+          setMapMode("PAN");
+        }
+        await loadState();
+      } catch (err) {
+        setStatus(err.message, true);
       }
-      await loadState();
     });
 
     async function loadState() {
-      const res = await fetch(`${API}/state`);
-      state = await res.json();
-      renderUI();
+      try {
+        state = await apiFetch("/state");
+        renderUI();
+      } catch (err) {
+        setStatus(`Cannot connect to backend (${API}): ${err.message}`, true);
+      }
     }
 
     function renderUI() {
-      // Update Cutoff Badge
+      // Cutoff badge
       const badge = document.getElementById("cutoffBadge");
       if (state.cutoff_frozen) {
-        badge.textContent = "🔒 6:00 AM CUTOFF FROZEN";
-        badge.style.background = "#dc2626";
+        badge.textContent = "Cutoff Frozen · 6 AM";
+        badge.className = "badge badge-frozen";
       } else {
-        badge.textContent = "🟢 WINDOW OPEN (Pre-6:00 AM)";
-        badge.style.background = "#16a34a";
+        badge.textContent = "Window Open · Pre-6 AM";
+        badge.className = "badge badge-open";
       }
 
-      // Render Map Markers
+      // Markers
       markersLayer.clearLayers();
       if (state.depot) {
         L.circleMarker([state.depot.lat, state.depot.lon], {
-          radius: 11, fillColor: "#f59e0b", color: "#000", weight: 2, fillOpacity: 1
-        }).bindPopup(`<b>DEPOT:</b> ${state.depot.code}`).addTo(markersLayer);
+          radius: 10, fillColor: "#b45309", color: "#ffffff", weight: 3, fillOpacity: 1
+        }).bindPopup(`<strong>Depot</strong><br>${esc(state.depot.code)}`).addTo(markersLayer);
+      }
+      if (state.transfer) {
+        L.circleMarker([state.transfer.lat, state.transfer.lon], {
+          radius: 9, fillColor: "#475569", color: "#ffffff", weight: 2.5, fillOpacity: 1
+        }).bindPopup(`<strong>Transfer Station</strong><br>${esc(state.transfer.code)}`).addTo(markersLayer);
       }
 
       const select = document.getElementById("citizenHouseSelect");
@@ -176,116 +291,183 @@
       select.innerHTML = "";
       const listEl = document.getElementById("houseList");
       listEl.innerHTML = "";
-      document.getElementById("houseCount").textContent = state.checkpoints.length;
+      const checkpoints = state.checkpoints || [];
+      document.getElementById("houseCount").textContent = checkpoints.length;
 
-      state.checkpoints.forEach(cp => {
-        const color = cp.confirmed_yes ? "#22c55e" : "#94a3b8";
+      if (checkpoints.length === 0) {
+        listEl.innerHTML = `<p class="form-hint" style="text-align:center; padding:14px 0; margin:0;">No households yet. Use <strong>+ Add Pin</strong> to place stops.</p>`;
+      }
+
+      checkpoints.forEach(cp => {
+        const yes = Boolean(cp.confirmed_yes);
+        const color = yes ? "#15803d" : "#94a3b8";
         L.circleMarker([cp.lat, cp.lon], {
-          radius: 8, fillColor: color, color: "#0f172a", weight: 2, fillOpacity: 0.95
+          radius: 7.5, fillColor: color, color: "#ffffff", weight: 2.5, fillOpacity: 0.95
         }).bindPopup(
-          `<b>${cp.code}</b><br>Status: ${cp.confirmed_yes ? "YES" : "NO"}<br>Stream: ${cp.waste_stream} (${cp.demand_kg} kg)`
+          `<strong>${esc(cp.code)}</strong><br>Pickup: ${yes ? "Yes (Put Out)" : "No (Skip)"}<br>${esc(cp.waste_stream)} · ${esc(cp.demand_kg)} kg`
         ).addTo(markersLayer);
 
-        // Populate Citizen Dropdown
         const opt = document.createElement("option");
         opt.value = cp.id;
-        opt.textContent = `${cp.code} (${cp.confirmed_yes ? "YES" : "NO"} - ${cp.waste_stream})`;
+        opt.textContent = `${cp.code} · ${yes ? "YES" : "NO"} (${cp.waste_stream})`;
         select.appendChild(opt);
 
-        // Populate List
         const row = document.createElement("div");
         row.className = "house-item";
         row.innerHTML = `
-          <span><b>${cp.code}</b> · ${cp.waste_stream} (${cp.demand_kg}kg)</span>
-          <span class="${cp.confirmed_yes ? 'pill-yes' : 'pill-no'}">${cp.confirmed_yes ? 'YES' : 'NO'}</span>
+          <div>
+            <strong>${esc(cp.code)}</strong>
+            <div class="house-meta">${esc(cp.waste_stream)} · ${esc(cp.demand_kg)} kg</div>
+          </div>
+          <span class="${yes ? "pill-yes" : "pill-no"}">${yes ? "YES" : "NO"}</span>
         `;
+        row.style.cursor = "pointer";
+        row.onclick = () => {
+          select.value = cp.id;
+          map.flyTo([cp.lat, cp.lon], 16, { duration: 0.6 });
+        };
         listEl.appendChild(row);
       });
-      if (prevSelected) select.value = prevSelected;
+      if (prevSelected && [...select.options].some(o => o.value === prevSelected)) {
+        select.value = prevSelected;
+      }
 
-      // Render Routes if available
+      // Routes
       routesLayer.clearLayers();
       const routesList = document.getElementById("routesList");
       routesList.innerHTML = "";
 
-      if (state.latest_solution && state.latest_solution.status === "OPTIMAL") {
-        const sol = state.latest_solution;
+      const sol = state.latest_solution;
+      if (sol && (sol.status === "OPTIMAL" || sol.status === "PARTIAL") && sol.routes && sol.routes.length > 0) {
         sol.routes.forEach(r => {
-          L.polyline(r.polyline, { color: r.color, weight: 5, opacity: 0.85 }).addTo(routesLayer);
+          L.polyline(r.polyline, { color: r.color, weight: 4.5, opacity: 0.88 }).addTo(routesLayer);
           const card = document.createElement("div");
-          card.className = "card route-card";
-          card.style.borderLeftColor = r.color;
-          const seqNames = r.stop_sequence.map(s => s.code).join(" → ");
+          card.className = "card";
+          card.style.borderLeft = `4px solid ${r.color}`;
+          card.style.padding = "12px 14px";
+          card.style.gap = "4px";
+          const seqNames = (r.stop_sequence || []).map(s => esc(s.code)).join(" → ");
           card.innerHTML = `
-            <b>${r.vehicle_id}</b> (${r.stops_count} stops | ${r.utilization_pct}% full)<br>
-            Dist: <b>${r.distance_km} km</b> | Time: <b>${r.duration_min} min</b> | Fuel: <b>${r.fuel_l} L</b><br>
-            <span style="color:#94a3b8; font-size:0.75rem;">${seqNames}</span>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:0.86rem; color:var(--ink-primary);">${esc(r.vehicle_id)}</strong>
+              <span class="status-badge status-confirmed">${esc(r.utilization_pct)}% load</span>
+            </div>
+            <div style="font-size:0.75rem; color:var(--ink-secondary);">
+              ${esc(r.stops_count)} stops · <strong>${esc(r.distance_km)} km</strong> · ${esc(r.duration_min)} min · ${esc(r.fuel_l)} L
+            </div>
+            <div style="font-size:0.71rem; color:var(--ink-muted); margin-top:2px;">${seqNames}</div>
           `;
           routesList.appendChild(card);
         });
 
-        const m = sol.metrics;
+        const m = sol.metrics || {};
+        const unservedHtml = (sol.unserved && sol.unserved.length > 0)
+          ? `<div class="alert-box">⚠ Unserved: ${sol.unserved.map(u => `${esc(u.code)} (${esc(u.reason)})`).join(", ")}</div>`
+          : "";
         document.getElementById("kpiSection").innerHTML = `
           <div class="kpi-grid">
-            <div class="kpi-box"><div class="kpi-val">-${m.distance_reduction_pct}%</div><div class="kpi-lbl">Distance (${m.baseline_all_distance_km}→${m.optimized_distance_km} km)</div></div>
-            <div class="kpi-box"><div class="kpi-val">-${m.fuel_reduction_pct}%</div><div class="kpi-lbl">Fuel (${m.baseline_fuel_l}→${m.optimized_fuel_l} L)</div></div>
-            <div class="kpi-box"><div class="kpi-val">${m.utilization_before_pct}%→${m.utilization_after_pct}%</div><div class="kpi-lbl">Fleet Utilization</div></div>
-            <div class="kpi-box"><div class="kpi-val">${m.co2_saved_daily_kg} kg</div><div class="kpi-lbl">Daily CO₂ Saved</div></div>
+            <div class="kpi-box">
+              <div class="kpi-val">-${esc(m.distance_reduction_pct ?? 0)}%</div>
+              <div class="kpi-lbl">Distance (${esc(m.baseline_all_distance_km ?? 0)}→${esc(m.optimized_distance_km ?? 0)} km)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">-${esc(m.fuel_reduction_pct ?? 0)}%</div>
+              <div class="kpi-lbl">Fuel (${esc(m.baseline_fuel_l ?? 0)}→${esc(m.optimized_fuel_l ?? 0)} L)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">${esc(m.utilization_before_pct ?? 0)}→${esc(m.utilization_after_pct ?? 0)}%</div>
+              <div class="kpi-lbl">Fleet Utilization</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val">${esc(m.co2_saved_daily_kg ?? 0)} kg</div>
+              <div class="kpi-lbl">Daily CO₂ Saved</div>
+            </div>
           </div>
-          <p style="font-size:0.78rem; color:#cbd5e1; margin-top:8px;">
-            Coverage: <b>100%</b> (${m.confirmed_yes_houses}/${m.confirmed_yes_houses} YES stops) · Skipped: <b>${m.skipped_no_houses} NO</b> houses
+          <p class="form-hint" style="margin-top:4px; color:var(--ink-secondary);">
+            <strong>${esc(sol.status)}</strong> · Coverage ${esc(m.service_coverage_pct ?? 0)}% (${esc(m.served_stops || 0)}/${esc(m.confirmed_yes_houses ?? 0)} stops) · Skipped ${esc(m.skipped_no_houses ?? 0)} NO
           </p>
+          ${unservedHtml}
         `;
+      } else {
+        routesList.innerHTML = `<div class="empty-state" style="padding:20px 12px;"><p>No active routes yet.</p></div>`;
       }
     }
 
     async function submitCitizenStatus(confirmedYes) {
       const id = document.getElementById("citizenHouseSelect").value;
-      const stream = document.getElementById("citizenStreamSelect").value;
-      const res = await fetch(`${API}/checkpoints/${id}/confirm`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirmed_yes: confirmedYes, waste_stream: stream })
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        alert(err.detail);
+      if (!id) {
+        setStatus("Please add or select a household first.", true);
         return;
       }
-      await loadState();
+      const stream = document.getElementById("citizenStreamSelect").value;
+      try {
+        await apiFetch(`/checkpoints/${id}/confirm`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed_yes: confirmedYes, waste_stream: stream })
+        });
+        setStatus(`Updated household status to ${confirmedYes ? "YES" : "NO"} (${stream}).`);
+        await loadState();
+      } catch (err) {
+        setStatus(err.message, true);
+      }
     }
 
     async function toggleCutoff() {
-      await fetch(`${API}/cutoff/toggle?freeze=${!state.cutoff_frozen}`, { method: "POST" });
-      await loadState();
+      try {
+        await apiFetch(`/cutoff/toggle?freeze=${!state.cutoff_frozen}`, { method: "POST" });
+        await loadState();
+      } catch (err) {
+        setStatus(err.message, true);
+      }
     }
 
     async function clearAllPins() {
       stopLiveTracker();
-      await fetch(`${API}/checkpoints`, { method: "DELETE" });
-      await loadState();
+      try {
+        await apiFetch("/checkpoints", { method: "DELETE" });
+        document.getElementById("kpiSection").innerHTML = `<p class="form-hint" style="margin-top:0;">All pins cleared. Add new stops to generate routes.</p>`;
+        document.getElementById("routesList").innerHTML = "";
+        setStatus("All household pins cleared.");
+        await loadState();
+      } catch (err) {
+        setStatus(err.message, true);
+      }
     }
 
     async function runOptimization() {
       stopLiveTracker();
-      const numVehicles = parseInt(document.getElementById("numVehicles").value);
+      const btn = document.getElementById("optimizeBtn");
+      const numVehicles = parseInt(document.getElementById("numVehicles").value, 10);
       const capacity = parseFloat(document.getElementById("truckCapacity").value);
-      const res = await fetch(`${API}/optimize`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ num_vehicles: numVehicles, vehicle_capacity_kg: capacity })
-      });
-      const data = await res.json();
-      if (data.status !== "OPTIMAL") {
-        alert(data.message);
+
+      btn.disabled = true;
+      btn.textContent = "Optimizing routes…";
+      setStatus("Calculating optimal collection routes…");
+
+      try {
+        const data = await apiFetch("/optimize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ num_vehicles: numVehicles, vehicle_capacity_kg: capacity })
+        });
+        if (data.status !== "OPTIMAL" && data.status !== "PARTIAL") {
+          setStatus(data.message || `Status: ${data.status}`, true);
+        } else {
+          setStatus(`Routes ready (${data.status}). Press Start GPS to simulate live trucks.`);
+        }
+        await loadState();
+      } catch (err) {
+        setStatus(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Generate Optimized Routes";
       }
-      await loadState();
     }
 
-    // Live GPS Vehicle Tracker Simulation along the Optimized Road Polylines
     function startLiveTracker() {
-      if (!state.latest_solution || !state.latest_solution.routes.length) {
-        alert("Please generate optimized routes first.");
+      if (!state.latest_solution || !state.latest_solution.routes || !state.latest_solution.routes.length) {
+        setStatus("Please generate optimized routes first.", true);
         return;
       }
       stopLiveTracker();
@@ -298,38 +480,39 @@
 
         for (let i = 0; i < routes.length; i++) {
           const r = routes[i];
-          const poly = r.polyline;
+          const poly = r.polyline || [];
+          if (!poly.length) continue;
           const idx = pointers[i];
           const [lat, lon] = poly[idx];
 
-          // Draw Live Truck Marker
           const truckIcon = L.divIcon({
-            html: `<div style="background:${r.color};color:white;padding:3px 6px;border-radius:4px;font-weight:bold;font-size:11px;border:2px solid white;white-space:nowrap;">🚛 ${r.vehicle_id}</div>`,
+            html: `<div class="truck-marker-pill" style="background:${r.color};">🚛 ${esc(r.vehicle_id)}</div>`,
             className: ""
           });
           L.marker([lat, lon], { icon: truckIcon }).addTo(trucksLayer);
 
-          // Send GPS Telemetry to Backend for 5-Min Proximity Alerts
-          const tRes = await fetch(`${API}/tracker/telemetry`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ vehicle_id: r.vehicle_id, lat, lon, speed_kmh: 22.0 })
-          });
-          const tData = await tRes.json();
-          if (tData.proximity_alerts) {
-            allAlerts = allAlerts.concat(tData.proximity_alerts);
-          }
+          try {
+            const tData = await apiFetch("/tracker/telemetry", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ vehicle_id: r.vehicle_id, lat, lon, speed_kmh: 22.0 })
+            });
+            if (tData.proximity_alerts) {
+              allAlerts = allAlerts.concat(tData.proximity_alerts);
+            }
+          } catch (_) {}
 
-          pointers[i] = (idx + 1) % poly.length;
+          pointers[i] = Math.min(idx + 1, poly.length - 1);
         }
 
-        document.getElementById("trackerStatus").innerHTML =
-          `🟢 Live GPS active for <b>${routes.length}</b> collection vehicles.`;
+        const statusEl = document.getElementById("trackerStatus");
+        statusEl.style.color = "var(--success)";
+        statusEl.textContent = `Live GPS active for ${routes.length} vehicle${routes.length > 1 ? "s" : ""}.`;
 
         const alertDiv = document.getElementById("proximityAlerts");
         if (allAlerts.length > 0) {
           alertDiv.innerHTML = allAlerts.slice(0, 3).map(a =>
-            `<div class="alert-box">🔔 <b>5-Min Citizen Alert:</b> ${a.alert}</div>`
+            `<div class="alert-box"><strong>Alert:</strong> ${esc(a.alert)}</div>`
           ).join("");
         } else {
           alertDiv.innerHTML = "";
@@ -342,6 +525,9 @@
         clearInterval(trackerInterval);
         trackerInterval = null;
       }
+      trucksLayer.clearLayers();
+      setStatus("Simulator stopped.");
+      document.getElementById("proximityAlerts").innerHTML = "";
     }
 
     loadState();

@@ -256,10 +256,9 @@ def test_delete_checkpoint_valid():
 
 
 def test_delete_checkpoint_unknown_id():
-    """DELETE /api/checkpoints/{id} on unknown id (no-op, returns 200)."""
-    # Current implementation filters the list; unknown id is a no-op returning 200.
+    """DELETE /api/checkpoints/{id} on unknown id returns 404."""
     resp = client.delete("/api/checkpoints/99999")
-    assert resp.status_code == 200
+    assert resp.status_code == 404
 
 
 def test_delete_all_checkpoints():
@@ -337,7 +336,7 @@ def test_optimize_concurrent_returns_409():
 
 
 def test_optimize_plan_invariants():
-    """Plan: depot first, depot last, len(stops) >= 2 for active routes."""
+    """Plan: depot first, transfer end last, len(stops) >= 2 for active routes."""
     resp = client.post("/api/optimize", json={
         "num_vehicles": 1,
         "vehicle_capacity_kg": 500.0,
@@ -350,7 +349,7 @@ def test_optimize_plan_invariants():
         seq = route["stop_sequence"]
         assert len(seq) >= 2, "route must have depot + at least one stop"
         assert seq[0]["code"] == "BBMP-DEPOT-YEL", "route must start at depot"
-        assert seq[-1]["code"] == "BBMP-DEPOT-YEL", "route must end at depot"
+        assert seq[-1]["kind"] == "transfer_end", "route must end at the transfer station"
 
 
 def test_optimize_route_timeline_fields():
@@ -378,7 +377,7 @@ def test_optimize_route_timeline_fields():
 
 
 def test_optimize_capacity_too_small_returns_infeasible():
-    """Very small capacity yields INFEASIBLE status (no feasible plan)."""
+    """Oversized stops are reported unserved instead of killing the plan."""
     resp = client.post("/api/optimize", json={
         "num_vehicles": 1,
         "vehicle_capacity_kg": 0.001,  # far too small
@@ -386,7 +385,8 @@ def test_optimize_capacity_too_small_returns_infeasible():
     })
     assert resp.status_code == 200
     data = resp.json()
-    assert data["status"] == "INFEASIBLE", f"Expected INFEASIBLE, got {data.get('status')}"
+    assert data["status"] == "PARTIAL", f"Expected PARTIAL, got {data.get('status')}"
+    assert data["unserved"], "oversized stops must be reported"
 
 
 # ---------------------------------------------------------------------------

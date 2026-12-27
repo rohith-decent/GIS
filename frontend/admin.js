@@ -21,8 +21,9 @@
 
 const map = L.map("map", { zoomControl: true }).setView([13.1015, 77.5975], 15);
 
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "&copy; OpenStreetMap contributors",
+  maxZoom: 19,
 }).addTo(map);
 
 const layerManager = new LayerManager(map);
@@ -58,22 +59,28 @@ async function loadState() {
   try {
     const data = await api("/state");
     store.state = data;
-    store.facilities = data.facilities || { depot: data.depot, transfer: null };
+    store.facilities = data.facilities || { depot: data.depot, transfer: data.transfer || null };
     store.liveTelemetry = data.live_telemetry || {};
-    stalePlan = false; // refreshed from server, not stale yet
+    if (data.latest_solution) {
+      store.plan = normalizePlan(data.latest_solution);
+    }
+    stalePlan = Boolean(store.plan && store.plan.stale);
+    store.error = null;
+    updateTrackerConnection();
+    showErrorBanner(null);
     renderAll();
   } catch (err) {
     store.error = err.detail || err.message;
     showErrorBanner(store.error);
-    toast(store.error, "error", 0);
+    toast(store.error, "error", 6000);
   }
 }
 
 async function fetchPlan() {
   try {
     const data = await api("/plan/current");
-    store.plan = data && data.plan ? data.plan : null;
-    if (store.plan) stalePlan = false;
+    store.plan = data && data.plan ? normalizePlan(data.plan) : null;
+    stalePlan = Boolean(store.plan && store.plan.stale);
     renderAll();
   } catch (err) {
     // Non-fatal: plan endpoint may not exist yet on older servers
@@ -110,11 +117,13 @@ function findStopById(id) {
 
 function renderAll() {
   recompute();
+  refreshAreaChips();
   renderTopBar();
   renderKPICards();
+  renderPlanKPIs();
   renderStopList();
-  renderRoutesPanel();
   renderMapMarkers();
+  renderRoutesPanel();
   renderTrackerPanel();
   updateFilterSummary();
   updateStaleBadge();
@@ -129,30 +138,31 @@ function renderTopBar() {
   const targetDayEl = document.getElementById("targetDayChip");
   const frozenEl = document.getElementById("frozenBadge");
   const countdownEl = document.getElementById("countdown");
+  const isLocked = s.target_locked === true || s.cutoff_frozen === true;
 
   if (targetDayEl) targetDayEl.textContent = `TARGET DAY: ${s.target_day || "—"}`;
   if (frozenEl) {
-    frozenEl.textContent = s.target_locked ? "FROZEN" : "OPEN";
-    frozenEl.className = `badge ${s.target_locked ? "badge-frozen" : "badge-open"}`;
+    frozenEl.textContent = isLocked ? "FROZEN" : "OPEN";
+    frozenEl.className = `badge ${isLocked ? "badge-frozen" : "badge-open"}`;
   }
-  if (countdownEl && s.seconds_to_cutoff != null) {
+  if (countdownEl && s.seconds_to_cutoff != null && s.seconds_to_cutoff > 0) {
     const secs = Math.max(0, s.seconds_to_cutoff);
-    const m = Math.floor(secs / 60);
-    const sSecs = secs % 60;
-    countdownEl.textContent = `Cutoff in ${m}:${String(sSecs).padStart(2, "0")}`;
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    countdownEl.textContent = `Cutoff in ${h}h ${String(m).padStart(2, "0")}m`;
   } else if (countdownEl) {
-    countdownEl.textContent = "—";
+    countdownEl.textContent = isLocked ? "Cutoff passed" : `Cutoff ${s.cutoff || "06:00"}`;
   }
 
   // Routing source
   const routingEl = document.getElementById("routingBadge");
-  const rs = store.plan ? store.plan.routing_source : null;
+  const rs = store.plan ? store.plan.routing_source : s.routing_source;
   if (routingEl) {
     if (rs === "osrm") {
       routingEl.textContent = "ROUTING: OSRM (road network)";
       routingEl.className = "badge badge-routing";
     } else if (rs === "fallback") {
-      routingEl.textContent = "ROUTING: straight-line estimate";
+      routingEl.textContent = "ROUTING: fallback estimate";
       routingEl.className = "badge badge-routing";
     } else {
       routingEl.textContent = "ROUTING: —";
@@ -163,10 +173,10 @@ function renderTopBar() {
   const connEl = document.getElementById("connBadge");
   if (connEl) {
     if (store.trackerConnected) {
-      connEl.textContent = "● LIVE";
+      connEl.textContent = "LIVE";
       connEl.className = "badge badge-live";
     } else {
-      connEl.textContent = "● RECONNECTING";
+      connEl.textContent = "OFFLINE";
       connEl.className = "badge badge-reconnecting";
     }
   }
@@ -176,6 +186,7 @@ function renderKPICards() {
   const container = document.getElementById("kpiCards");
   if (!container) return;
   const k = store.kpis;
+  if (!k || !k.confirmedPickups) return;
   const cards = [
     k.confirmedPickups,
     k.manualCheckpoints,
@@ -198,6 +209,45 @@ function renderKPICards() {
   }).join("");
 }
 
+function renderPlanKPIs() {
+  const el = document.getElementById("planKPIs");
+  if (!el) return;
+  if (!store.plan || !store.plan.kpis || !store.plan.vehicles || store.plan.vehicles.length === 0) {
+    el.innerHTML = "";
+    return;
+  }
+  const m = store.plan.kpis;
+  const unserved = store.plan.unserved || [];
+  el.innerHTML = `
+    <div class="card" style="margin-bottom:0;">
+      <div class="sidebar-title">Last plan summary (${esc(store.plan.status || "OK")})</div>
+      <div class="summary-grid" style="margin-bottom:var(--space-2);">
+        <div class="stat-card" style="padding:var(--space-3);">
+          <div class="stat-value" style="font-size:var(--text-lg);">${esc(m.distance_reduction_pct ?? 0)}%</div>
+          <div class="stat-label">Distance saved</div>
+          <div class="stat-caption">${esc(m.baseline_all_distance_km ?? 0)} → ${esc(m.optimized_distance_km ?? 0)} km</div>
+        </div>
+        <div class="stat-card" style="padding:var(--space-3);">
+          <div class="stat-value" style="font-size:var(--text-lg);">${esc(m.fuel_reduction_pct ?? 0)}%</div>
+          <div class="stat-label">Fuel saved</div>
+          <div class="stat-caption">${esc(m.baseline_fuel_l ?? 0)} → ${esc(m.optimized_fuel_l ?? 0)} L</div>
+        </div>
+        <div class="stat-card" style="padding:var(--space-3);">
+          <div class="stat-value" style="font-size:var(--text-lg);">${esc(m.co2_saved_daily_kg ?? 0)} kg</div>
+          <div class="stat-label">Daily CO₂ saved</div>
+          <div class="stat-caption">Est. modelled value</div>
+        </div>
+        <div class="stat-card" style="padding:var(--space-3);">
+          <div class="stat-value" style="font-size:var(--text-lg);">${esc(m.service_coverage_pct ?? 0)}%</div>
+          <div class="stat-label">Coverage</div>
+          <div class="stat-caption">${esc(m.served_stops ?? 0)} / ${esc(m.confirmed_yes_houses ?? 0)} stops</div>
+        </div>
+      </div>
+      ${unserved.length > 0 ? `<div class="form-error">Unserved (${unserved.length}): ${unserved.map((u) => esc(u.code) + " — " + esc(u.reason)).join("; ")}</div>` : ""}
+    </div>
+  `;
+}
+
 function renderStopList() {
   const listEl = document.getElementById("stopList");
   const emptyEl = document.getElementById("stopListEmpty");
@@ -217,13 +267,13 @@ function renderStopList() {
 
   listEl.innerHTML = filtered.map((s) => {
     const style = STATUS_STYLE[s.status] || STATUS_STYLE.excluded;
-    const isPlanned = s.status === "planned";
+    const isPlanned = s.status === "planned" && s.planStop;
     return `
       <div class="stop-item ${s.id === store.selectedStopId ? "selected" : ""}"
            role="button" tabindex="0"
            aria-label="${esc(s.label)} (${esc(s.code)}), ${esc(s.status)}, ${esc(s.source)}"
            onclick="appSelectStop(${s.id})"
-           onkeydown="if(event.key==='Enter'||event.key===' '){{event.preventDefault(); appSelectStop(${s.id});}}">
+           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault(); appSelectStop(${s.id});}">
         <div class="stop-marker" style="background:${style.color}; color:#fff;">${style.letter}</div>
         <div class="stop-info">
           <div class="stop-name">${esc(s.label)} <span class="status-badge status-${s.status}">${esc(s.status)}</span></div>
@@ -236,8 +286,12 @@ function renderStopList() {
 }
 
 function renderMapMarkers() {
-  // Clear existing markers incrementally via layer manager
-  layerManager.clearAll();
+  // Clear only markers so active route polylines stay intact
+  if (typeof layerManager.clearMarkers === "function") {
+    layerManager.clearMarkers();
+  } else {
+    layerManager.clearAll();
+  }
 
   const s = store.state;
   if (!s) return;
@@ -245,25 +299,38 @@ function renderMapMarkers() {
   // Depot
   if (s.depot) {
     const m = L.circleMarker([s.depot.lat, s.depot.lon], {
-      ...DEPOT_STYLE,
-      color: DEPOT_STYLE.color,
+      radius: DEPOT_STYLE.radius,
+      color: "#000",
       fillColor: DEPOT_STYLE.color,
       weight: 2,
       fillOpacity: 1,
-    }).bindPopup(`<strong>${esc("Depot")}</strong><br>${esc(s.depot.code || "Depot")}`, { direction: "ltr" });
+    }).bindPopup(`<strong>Depot</strong><br>${esc(s.depot.code || "Depot")}`);
     layerManager.addMarker("depot", m, "households");
+  }
+
+  // Transfer Station
+  if (s.transfer) {
+    const m = L.circleMarker([s.transfer.lat, s.transfer.lon], {
+      radius: 10,
+      color: "#000",
+      fillColor: "#64748b",
+      weight: 2,
+      fillOpacity: 1,
+    }).bindPopup(`<strong>Transfer Station</strong><br>${esc(s.transfer.code || "Transfer")}`);
+    layerManager.addMarker("transfer", m, "households");
   }
 
   // Filtered stops
   const filtered = getFilteredStops();
   for (const stop of filtered) {
     const style = STATUS_STYLE[stop.status] || STATUS_STYLE.excluded;
+    const isSelected = stop.id === store.selectedStopId;
     const m = L.circleMarker([stop.lat, stop.lon], {
       radius: style.radius,
-      color: "#000",
-      weight: 1,
+      color: isSelected ? "#fff" : "#000",
+      weight: isSelected ? 3 : 1,
       fillColor: style.color,
-      fillOpacity: 0.9,
+      fillOpacity: isSelected ? 1 : 0.9,
     });
     const popup = `
       <strong>${esc(stop.label)}</strong> (${esc(stop.code)})<br>
@@ -274,23 +341,21 @@ function renderMapMarkers() {
       ${stop.san_kg > 0 ? `Sanitary: ${esc(stop.san_kg)} kg<br>` : ""}
       ${stop.area ? `Area: ${esc(stop.area)}<br>` : ""}
     `;
-    m.bindPopup(popup, { direction: "ltr" });
+    m.bindPopup(popup);
     m.on("click", () => appSelectStop(stop.id));
     layerManager.addMarker(`stop-${stop.id}`, m, "checkpoints");
-
-    // Highlight if selected
-    if (stop.id === store.selectedStopId) {
-      highlightMapMarker(m);
-    }
+    if (isSelected) selectedMarker = m;
   }
 
   // Vehicle positions from live telemetry
-  if (store.state && store.state.live_telemetry) {
-    for (const [vid, pos] of Object.entries(store.state.live_telemetry)) {
-      const m = L.marker([pos.lat, pos.lon], {
-        title: `Vehicle ${esc(vid)}`,
-        alt: `Vehicle ${esc(vid)}`,
-      }).bindPopup(`<strong>Vehicle ${esc(vid)}</strong><br>${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}`);
+  if (store.liveTelemetry) {
+    for (const [vid, pos] of Object.entries(store.liveTelemetry)) {
+      const truckIcon = L.divIcon({
+        html: `<div class="truck-marker-pill">🚛 ${esc(vid)}</div>`,
+        className: "",
+      });
+      const m = L.marker([pos.lat, pos.lon], { icon: truckIcon, title: `Vehicle ${vid}` })
+        .bindPopup(`<strong>Vehicle ${esc(vid)}</strong><br>${pos.lat.toFixed(4)}, ${pos.lon.toFixed(4)}<br>Speed: ${esc(pos.speed_kmh ?? 0)} km/h`);
       layerManager.addMarker(`vehicle-${vid}`, m, "vehicles");
     }
   }
@@ -331,10 +396,11 @@ function renderRoutesPanel() {
     const stopsCount = stops.length;
     const color = v.color || "#0284c7";
 
-    // Draw polyline
+    // Draw polyline and register with LayerManager
     if (v.polyline && v.polyline.length > 1) {
-      const line = L.polyline(v.polyline, { color, weight: 5, opacity: 0.85 }).addTo(layerManager.layers.routes);
-      line.bindPopup(`<strong>${esc(v.vehicle)}</strong><br>${stopsCount} stops<br>${v.distance_km} km`);
+      const line = L.polyline(v.polyline, { color, weight: 5, opacity: 0.85 });
+      line.bindPopup(`<strong>${esc(v.vehicle)}</strong><br>${stopsCount} stops<br>${esc(v.distance_km)} km`);
+      layerManager.addPolyline(v.vehicle, line);
     }
 
     html += `
@@ -349,17 +415,28 @@ function renderRoutesPanel() {
         <div class="route-stops">
           ${stops.map((stop, si) => {
             const leg = tl[si] || { leg_km: 0, leg_min: 0, eta_min: 0 };
-            const kindLabel = stop.kind === "transfer_end" ? "Unload at transfer station" :
-                              stop.kind === "reload" ? "Reload at transfer station" : "";
+            const kindLabel = stop.kind === "transfer_end" ? "Unload at transfer" :
+                              stop.kind === "depot" ? "Start depot" :
+                              stop.kind === "reload" ? "Reload" : "";
+            const clickAttr = stop.id ? `onclick="appSelectStop(${stop.id})"` : "";
             return `
-              <div class="route-stop" onclick="appSelectStop(${stop.id || -1})" role="button" tabindex="0">
-                <span class="stop-seq">${stop.seq}</span>
+              <div class="route-stop" ${clickAttr} role="button" tabindex="0">
+                <span class="stop-seq">${esc(stop.seq)}</span>
                 <span class="stop-name">${esc(stop.label || stop.code)} ${kindLabel ? `<span class="form-hint">(${esc(kindLabel)})</span>` : ""}</span>
                 <span class="stop-leg">${esc(leg.leg_km)} km · ${esc(leg.eta_min)} min ETA</span>
               </div>
             `;
           }).join("")}
         </div>
+      </div>
+    `;
+  }
+  const unserved = store.plan.unserved || [];
+  if (unserved.length > 0) {
+    html += `
+      <div class="card" style="border-color:var(--danger);">
+        <div class="sidebar-title" style="color:var(--danger);">Unserved stops (${unserved.length})</div>
+        ${unserved.map((u) => `<div class="form-hint" style="color:var(--slate-200);"><b>${esc(u.code)}</b>: ${esc(u.reason)}</div>`).join("")}
       </div>
     `;
   }
@@ -418,9 +495,11 @@ function updateRoutingBanner() {
   if (!el) return;
   const rs = store.plan ? store.plan.routing_source : null;
   if (rs === "osrm") {
+    el.style.display = "flex";
     el.className = "routing-banner osrm";
     if (textEl) textEl.textContent = "Routing: road network (OSRM)";
   } else if (rs === "fallback") {
+    el.style.display = "flex";
     el.className = "routing-banner fallback";
     if (textEl) textEl.textContent = "Routing: straight-line estimate, distances are approximate";
   } else {
@@ -432,7 +511,7 @@ function showErrorBanner(message) {
   const el = document.getElementById("errorBanner");
   if (!el) return;
   if (message) {
-    el.querySelector("span").textContent = `⚠ ${esc(message)}`;
+    el.querySelector("span").textContent = `⚠ ${message}`;
     el.classList.add("visible");
   } else {
     el.classList.remove("visible");
@@ -446,10 +525,10 @@ function showErrorBanner(message) {
 let optFormDefaults = {
   vehicles: 2,
   shift: 8,
-  wetCap: 500,
-  dryCap: 500,
-  sanCap: 500,
-  timeLimit: 30,
+  wetCap: 200,
+  dryCap: 150,
+  sanCap: 100,
+  timeLimit: 5,
 };
 
 function initOptimizerForm() {
@@ -526,38 +605,44 @@ function initOptimizerForm() {
 
     store.optimizing = true;
     formEls.generate.disabled = true;
-    formEls.generate.textContent = "Optimizing&hellip;";
+    formEls.generate.textContent = "Optimizing…";
     formEls.spinner.style.display = "block";
-    toast(`Optimizing&hellip; up to ${timeLimit} s`, "info", 0);
+    toast(`Optimizing… up to ${timeLimit} s`, "info", 4000);
 
     // Mark previous plan as previous before overwriting
     store.previousPlan = store.plan;
+    const totalCapacity = Math.round((wetCap + dryCap + sanCap) * 10) / 10;
 
     try {
+      stopTrackerSim();
       const res = await api("/optimize", {
         method: "POST",
         body: JSON.stringify({
-          mode: "manual",
-          vehicles,
-          wet_cap: wetCap,
-          dry_cap: dryCap,
-          san_cap: sanCap,
-          shift_hours: shift,
+          num_vehicles: vehicles,
+          vehicle_capacity_kg: totalCapacity,
+          max_shift_min: Math.round(shift * 60),
           time_limit_s: timeLimit,
-          w_dist: 1.0,
-          w_time: 1.0,
-          w_fuel: 1.0,
-          w_emis: 1.0,
+          compartment_caps: { WET: wetCap, DRY: dryCap, SANITARY: sanCap },
+          w_dist: 0.4,
+          w_time: 0.3,
+          w_fuel: 0.2,
+          w_emis: 0.1,
         }),
       });
-      store.plan = res;
+      store.plan = normalizePlan(res);
       store.previousPlan = null;
       store.optimizing = false;
       formEls.generate.disabled = false;
       formEls.generate.textContent = "Generate route";
       formEls.spinner.style.display = "none";
-      toast("Route generated successfully.", "success", 3000);
-      loadState();
+      if (res.status === "OPTIMAL" || res.status === "PARTIAL") {
+        toast(res.status === "PARTIAL" ? "Partial plan generated (some stops unserved)." : "Route generated successfully.", res.status === "PARTIAL" ? "info" : "success", 3500);
+        const routesTab = document.getElementById("tab-routes");
+        if (routesTab) routesTab.click();
+      } else {
+        toast(res.message || `Optimization status: ${res.status}`, "error", 6000);
+      }
+      await loadState();
     } catch (err) {
       store.optimizing = false;
       formEls.generate.disabled = false;
@@ -569,7 +654,7 @@ function initOptimizerForm() {
       const msg = err.detail || err.message || "Optimization failed.";
       formEls.errors.textContent = msg;
       formEls.errors.style.display = "block";
-      toast(msg, "error", 0);
+      toast(msg, "error", 6000);
       renderRoutesPanel();
     }
   });
@@ -643,9 +728,9 @@ function openAddCheckpointDialog(lat, lon) {
   if (!dlg) return;
 
   // Prefill from last-used values
-  const lu = store.lastUsedCheckpoint;
+  const lu = store.lastUsedCheckpoint || {};
   document.getElementById("acLabel").value = lu.label || "";
-  document.getElementById("acCode").value = lu.code || "";
+  document.getElementById("acCode").value = "";
   document.getElementById("acLat").value = lat;
   document.getElementById("acLon").value = lon;
   document.getElementById("acArea").value = lu.area || "";
@@ -657,39 +742,49 @@ function openAddCheckpointDialog(lat, lon) {
   const saveBtn = document.getElementById("acBtnSave");
   const saveAnotherBtn = document.getElementById("acBtnSaveAnother");
   const cancelBtn = document.getElementById("acBtnCancel");
+  const closeXBtn = dlg.querySelector(".dialog-close");
 
   const cleanup = () => {
     saveBtn.removeEventListener("click", onSave);
     saveAnotherBtn.removeEventListener("click", onSaveAnother);
     cancelBtn.removeEventListener("click", onCancel);
+    if (closeXBtn) closeXBtn.removeEventListener("click", onCancel);
   };
 
-  const onSave = async () => {
+  const buildPayload = () => {
     const wet = parseFloat(document.getElementById("acWet").value || 0);
     const dry = parseFloat(document.getElementById("acDry").value || 0);
     const san = parseFloat(document.getElementById("acSan").value || 0);
     if ((wet + dry + san) <= 0) {
       document.getElementById("acError").textContent = "At least one kg value must be greater than 0.";
       document.getElementById("acError").style.display = "block";
-      return;
+      return null;
     }
-    const payload = {
-      lat: parseFloat(document.getElementById("acLat").value),
-      lon: parseFloat(document.getElementById("acLon").value),
-      code: document.getElementById("acCode").value || undefined,
-      area: document.getElementById("acArea").value || undefined,
-      active: true,
-      demand_kg: wet + dry + san,
-      waste_stream: wet > 0 ? "WET" : dry > 0 ? "DRY" : "SANITARY",
+    return {
+      payload: {
+        lat: parseFloat(document.getElementById("acLat").value),
+        lon: parseFloat(document.getElementById("acLon").value),
+        code: document.getElementById("acCode").value.trim() || undefined,
+        area: document.getElementById("acArea").value.trim() || undefined,
+        active: true,
+        demand_kg: wet + dry + san,
+        waste_stream: wet >= dry && wet >= san ? "WET" : dry >= san ? "DRY" : "SANITARY",
+      },
+      wet, dry, san,
     };
+  };
+
+  const onSave = async () => {
+    const built = buildPayload();
+    if (!built) return;
     try {
-      const res = await api("/checkpoints", { method: "POST", body: JSON.stringify(payload) });
+      await api("/checkpoints", { method: "POST", body: JSON.stringify(built.payload) });
       store.lastUsedCheckpoint = {
         label: document.getElementById("acLabel").value,
-        area: payload.area || "",
-        wet_kg: payload.wet_kg,
-        dry_kg: payload.dry_kg,
-        san_kg: payload.san_kg,
+        area: built.payload.area || "",
+        wet_kg: built.wet || "",
+        dry_kg: built.dry || "",
+        san_kg: built.san || "",
       };
       cleanup();
       closeDialog(dlg, null, () => {
@@ -702,45 +797,27 @@ function openAddCheckpointDialog(lat, lon) {
       const msg = err.detail || err.message || "Failed to add checkpoint.";
       document.getElementById("acError").textContent = msg;
       document.getElementById("acError").style.display = "block";
-      toast(msg, "error", 0);
+      toast(msg, "error", 6000);
     }
   };
 
   const onSaveAnother = async () => {
-    const wet = parseFloat(document.getElementById("acWet").value || 0);
-    const dry = parseFloat(document.getElementById("acDry").value || 0);
-    const san = parseFloat(document.getElementById("acSan").value || 0);
-    if ((wet + dry + san) <= 0) {
-      document.getElementById("acError").textContent = "At least one kg value must be greater than 0.";
-      document.getElementById("acError").style.display = "block";
-      return;
-    }
-    const payload = {
-      lat: parseFloat(document.getElementById("acLat").value),
-      lon: parseFloat(document.getElementById("acLon").value),
-      code: document.getElementById("acCode").value || undefined,
-      area: document.getElementById("acArea").value || undefined,
-      active: true,
-    };
+    const built = buildPayload();
+    if (!built) return;
     try {
-      await api("/checkpoints", { method: "POST", body: JSON.stringify(payload) });
-      toast("Checkpoint added. Place another on the map.", "success", 2000);
-      // Keep dialog open, clear fields
-      document.getElementById("acLabel").value = "";
-      document.getElementById("acCode").value = "";
-      document.getElementById("acArea").value = "";
-      document.getElementById("acWet").value = "";
-      document.getElementById("acDry").value = "";
-      document.getElementById("acSan").value = "";
-      document.getElementById("acError").style.display = "none";
-      addCheckpointLatLng = null;
-      if (draftMarker) { map.removeLayer(draftMarker); draftMarker = null; }
-      map.closePopup();
+      await api("/checkpoints", { method: "POST", body: JSON.stringify(built.payload) });
+      toast("Checkpoint added. Click map to place another.", "success", 2500);
+      cleanup();
+      closeDialog(dlg, null, () => {
+        addCheckpointLatLng = null;
+        if (draftMarker) { map.removeLayer(draftMarker); draftMarker = null; }
+        loadState();
+      });
     } catch (err) {
       const msg = err.detail || err.message || "Failed to add checkpoint.";
       document.getElementById("acError").textContent = msg;
       document.getElementById("acError").style.display = "block";
-      toast(msg, "error", 0);
+      toast(msg, "error", 6000);
     }
   };
 
@@ -763,6 +840,7 @@ function openAddCheckpointDialog(lat, lon) {
   saveBtn.addEventListener("click", onSave);
   saveAnotherBtn.addEventListener("click", onSaveAnother);
   cancelBtn.addEventListener("click", onCancel);
+  if (closeXBtn) closeXBtn.addEventListener("click", onCancel);
 
   openDialog(dlg, null, cleanup);
 }
@@ -810,12 +888,14 @@ function openCheckpointDialog(stop) {
   const sourceEl = document.getElementById("dlgSource");
   const createdEl = document.getElementById("dlgCreated");
   const hintEl = document.getElementById("dlgReadOnlyHint");
+  const closeBtn = document.getElementById("dlgBtnCancel");
+  const closeXBtn = dlg.querySelector(".dialog-close");
   const editBtn = document.getElementById("dlgBtnEdit");
   const dragBtn = document.getElementById("dlgBtnDrag");
   const excludeBtn = document.getElementById("dlgBtnExclude");
   const deleteBtn = document.getElementById("dlgBtnDelete");
 
-  title.textContent = `Checkpoint — ${esc(stop.code)}`;
+  title.textContent = `Checkpoint — ${stop.code}`;
   labelEl.value = stop.label || "";
   codeEl.value = stop.code || "";
   latEl.value = stop.lat;
@@ -829,13 +909,30 @@ function openCheckpointDialog(stop) {
   sourceEl.textContent = stop.source;
   createdEl.textContent = stop.createdAt || "—";
 
+  if (closeBtn) closeBtn.onclick = () => closeDialog(dlg);
+  if (closeXBtn) closeXBtn.onclick = () => closeDialog(dlg);
+
   if (editingIsCitizen) {
     hintEl.style.display = "block";
+    labelEl.disabled = true;
+    latEl.disabled = true;
+    lonEl.disabled = true;
+    areaEl.disabled = true;
+    wetEl.disabled = true;
+    dryEl.disabled = true;
+    sanEl.disabled = true;
     editBtn.disabled = true;
     dragBtn.disabled = true;
     excludeBtn.disabled = true;
   } else {
     hintEl.style.display = "none";
+    labelEl.disabled = false;
+    latEl.disabled = false;
+    lonEl.disabled = false;
+    areaEl.disabled = false;
+    wetEl.disabled = false;
+    dryEl.disabled = false;
+    sanEl.disabled = false;
     editBtn.disabled = false;
     dragBtn.disabled = false;
     excludeBtn.disabled = false;
@@ -844,13 +941,11 @@ function openCheckpointDialog(stop) {
   }
 
   deleteBtn.onclick = () => {
-    const msg = editingIsCitizen
-      ? "This is a citizen household and cannot be deleted."
-      : `Delete checkpoint "${esc(stop.label)}" (${esc(stop.code)})? This will remove it from the map and future plans.`;
     if (editingIsCitizen) {
       toast("Citizen households are read-only.", "info", 3000);
       return;
     }
+    const msg = `Delete checkpoint "${stop.label}" (${stop.code})? This will remove it from the map and future plans.`;
     confirmDialog(msg, () => {
       api(`/checkpoints/${stop.id}`, { method: "DELETE" }).then(() => {
         closeDialog(dlg, null, () => {
@@ -859,17 +954,20 @@ function openCheckpointDialog(stop) {
           toast("Checkpoint deleted.", "success", 3000);
         });
       }).catch((err) => {
-        toast(err.detail || err.message || "Delete failed.", "error", 0);
+        toast(err.detail || err.message || "Delete failed.", "error", 6000);
       });
     }, { triggerEl: deleteBtn, destructive: true, confirmLabel: "Delete", cancelLabel: "Cancel" });
   };
 
   editBtn.onclick = () => {
     if (editingIsCitizen) return;
-    // Save edits
     const updates = {};
-    if (labelEl.value !== stop.label) updates.label = labelEl.value;
-    if (areaEl.value !== stop.area) updates.area = areaEl.value;
+    if (labelEl.value.trim() && labelEl.value.trim() !== stop.label) updates.label = labelEl.value.trim();
+    if (areaEl.value.trim() !== stop.area) updates.area = areaEl.value.trim();
+    const newLat = parseFloat(latEl.value);
+    const newLon = parseFloat(lonEl.value);
+    if (!Number.isNaN(newLat) && newLat !== stop.lat) updates.lat = newLat;
+    if (!Number.isNaN(newLon) && newLon !== stop.lon) updates.lon = newLon;
     const wet = parseFloat(wetEl.value || 0);
     const dry = parseFloat(dryEl.value || 0);
     const san = parseFloat(sanEl.value || 0);
@@ -890,34 +988,30 @@ function openCheckpointDialog(stop) {
         toast("Checkpoint updated.", "success", 3000);
       });
     }).catch((err) => {
-      toast(err.detail || err.message || "Update failed.", "error", 0);
+      toast(err.detail || err.message || "Update failed.", "error", 6000);
     });
   };
 
   dragBtn.onclick = () => {
     if (editingIsCitizen) return;
-    // Drag-to-relocate: place a draggable marker
+    closeDialog(dlg);
+    toast(`Drag the pin to relocate ${stop.code}.`, "info", 4000);
     const m = L.marker([stop.lat, stop.lon], { draggable: true }).addTo(map);
-    originalMarkerStyle = null;
+    m.bindPopup(`Drag to relocate <b>${esc(stop.code)}</b>`).openPopup();
     m.on("dragend", async (e) => {
       const newPos = e.target.getLatLng();
-      const updates = { lat: newPos.lat, lon: newPos.lng };
       try {
         await api(`/checkpoints/${stop.id}`, {
           method: "PATCH",
-          body: JSON.stringify(updates),
+          body: JSON.stringify({ lat: newPos.lat, lon: newPos.lng }),
         });
         map.removeLayer(m);
-        loadState();
+        await loadState();
         toast("Checkpoint relocated.", "success", 3000);
       } catch (err) {
-        // Revert on failure
         m.setLatLng([stop.lat, stop.lon]);
-        toast("Relocation failed — reverted.", "error", 0);
+        toast("Relocation failed — reverted.", "error", 5000);
       }
-    });
-    closeDialog(dlg, null, () => {
-      map.removeLayer(m);
     });
   };
 
@@ -925,8 +1019,8 @@ function openCheckpointDialog(stop) {
     if (editingIsCitizen) return;
     const willExclude = stop.status !== "excluded";
     const msg = willExclude
-      ? `Exclude "${esc(stop.label)}" (${esc(stop.code)}) from the next plan?`
-      : `Include "${esc(stop.label)}" (${esc(stop.code)}) in the next plan?`;
+      ? `Exclude "${stop.label}" (${stop.code}) from the next plan?`
+      : `Include "${stop.label}" (${stop.code}) in the next plan?`;
     confirmDialog(msg, () => {
       api(`/checkpoints/${stop.id}`, {
         method: "PATCH",
@@ -937,20 +1031,14 @@ function openCheckpointDialog(stop) {
           toast(willExclude ? "Checkpoint excluded." : "Checkpoint included.", "success", 3000);
         });
       }).catch((err) => {
-        toast(err.detail || err.message || "Failed to update exclusion.", "error", 0);
+        toast(err.detail || err.message || "Failed to update exclusion.", "error", 6000);
       });
-    }, { triggerEl: excludeBtn, destructive: true });
+    }, { triggerEl: excludeBtn, destructive: willExclude, confirmLabel: willExclude ? "Exclude" : "Include" });
   };
 
   openDialog(dlg, null, () => {
     editingCheckpointId = null;
     editingIsCitizen = false;
-    // Deselect any drag marker
-    map.eachLayer((layer) => {
-      if (layer instanceof L.Marker && layer.options.draggable) {
-        map.removeLayer(layer);
-      }
-    });
   });
 }
 
@@ -981,6 +1069,7 @@ function initSearchAndFilters() {
   if (searchEl) {
     searchEl.addEventListener("input", () => {
       store.filters.search = searchEl.value;
+      recompute();
       renderStopList();
       renderMapMarkers();
       updateFilterSummary();
@@ -992,25 +1081,32 @@ function initSearchAndFilters() {
   }
   if (applyBtn) {
     applyBtn.addEventListener("click", () => {
+      recompute();
+      renderStopList();
+      renderMapMarkers();
+      updateFilterSummary();
       toast("Filters applied.", "info", 2000);
     });
   }
   if (clearFromEmpty) {
     clearFromEmpty.addEventListener("click", clearAllFilters);
   }
+}
 
-  // Populate area chips
-  setTimeout(() => {
-    const areas = getDistinctAreas(store.stops);
-    if (areaContainer) {
-      areaContainer.innerHTML = areas.map((a) =>
-        `<button class="chip-btn area-chip" data-area="${esc(a)}" aria-pressed="false">${esc(a)}</button>`
-      ).join("");
-      areaContainer.querySelectorAll(".area-chip").forEach((btn) => {
-        btn.addEventListener("click", () => toggleChip(btn, "area"));
-      });
-    }
-  }, 100);
+function refreshAreaChips() {
+  const areaContainer = document.getElementById("areaChipContainer");
+  if (!areaContainer) return;
+  const areas = getDistinctAreas(store.stops);
+  const selected = new Set(store.filters.area || []);
+  areaContainer.innerHTML = areas.length
+    ? areas.map((a) => {
+        const active = selected.has(a);
+        return `<button type="button" class="chip-btn area-chip${active ? " active" : ""}" data-area="${esc(a)}" aria-pressed="${active}">${esc(a)}</button>`;
+      }).join("")
+    : `<span class="form-hint">No areas set</span>`;
+  areaContainer.querySelectorAll(".area-chip").forEach((btn) => {
+    btn.addEventListener("click", () => toggleChip(btn, "area"));
+  });
 }
 
 function toggleChip(btn, filterKey) {
@@ -1028,6 +1124,7 @@ function toggleChip(btn, filterKey) {
     if (idx >= 0) arr.splice(idx, 1);
   }
 
+  recompute();
   renderStopList();
   renderMapMarkers();
   updateFilterSummary();
@@ -1041,6 +1138,7 @@ function clearAllFilters() {
   });
   const searchEl = document.getElementById("searchInput");
   if (searchEl) searchEl.value = "";
+  recompute();
   renderStopList();
   renderMapMarkers();
   updateFilterSummary();
@@ -1048,18 +1146,108 @@ function clearAllFilters() {
 }
 
 // ===========================================================================
-// 8. ROUTE TOGGLE / MAP SYNC
+// 8. ROUTE TOGGLE, MAP OVERLAYS & LIVE TRACKER SIMULATOR
 // ===========================================================================
 
 function appToggleRoute(vehicleId) {
-  // Toggle visibility of a specific route polyline
   const line = layerManager.polylines.get(vehicleId);
   if (!line) return;
-  if (map.hasLayer(line)) {
-    map.removeLayer(line);
+  if (layerManager.layers.routes.hasLayer(line)) {
+    layerManager.layers.routes.removeLayer(line);
   } else {
     layerManager.layers.routes.addLayer(line);
   }
+}
+
+function initMapOverlayControls() {
+  const bindings = [
+    ["layerHouseholds", "households"],
+    ["layerCheckpoints", "checkpoints"],
+    ["layerRoutes", "routes"],
+    ["layerVehicles", "vehicles"],
+  ];
+  for (const [id, layerName] of bindings) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    btn.addEventListener("click", () => {
+      const next = !store.mapLayers[layerName];
+      store.mapLayers[layerName] = next;
+      btn.classList.toggle("active", next);
+      btn.setAttribute("aria-pressed", String(next));
+      layerManager.setLayerVisibility(layerName, next);
+    });
+  }
+  const fitBtn = document.getElementById("fitToData");
+  if (fitBtn) {
+    fitBtn.addEventListener("click", () => layerManager.fitToData());
+  }
+}
+
+let trackerSimInterval = null;
+
+function startTrackerSim() {
+  if (!store.plan || !store.plan.vehicles || store.plan.vehicles.length === 0) {
+    toast("Generate a route plan before starting the tracker.", "error", 4000);
+    return;
+  }
+  stopTrackerSim();
+  const routes = store.plan.vehicles;
+  const pointers = routes.map(() => 0);
+  store.trackerConnected = true;
+  renderTopBar();
+  renderTrackerPanel();
+
+  trackerSimInterval = setInterval(async () => {
+    const alerts = [];
+    for (let i = 0; i < routes.length; i++) {
+      const r = routes[i];
+      if (!r.polyline || r.polyline.length === 0) continue;
+      const idx = pointers[i];
+      const [lat, lon] = r.polyline[idx];
+      try {
+        const tData = await api("/tracker/telemetry", {
+          method: "POST",
+          body: JSON.stringify({ vehicle_id: r.vehicle, lat, lon, speed_kmh: 22.0 }),
+        });
+        store.liveTelemetry[r.vehicle] = tData;
+        if (Array.isArray(tData.proximity_alerts)) {
+          alerts.push(...tData.proximity_alerts);
+        }
+      } catch (_) {}
+      pointers[i] = Math.min(idx + 1, r.polyline.length - 1);
+    }
+    const alertsEl = document.getElementById("trackerAlerts");
+    if (alertsEl) {
+      alertsEl.innerHTML = alerts.slice(0, 3).map((a) =>
+        `<div class="alert-box">🔔 <b>${esc(a.house_code)}:</b> ${esc(a.alert)}</div>`
+      ).join("");
+    }
+    recompute();
+    renderKPICards();
+    renderMapMarkers();
+    renderRoutesPanel();
+    renderTrackerPanel();
+    renderStopList();
+  }, 1000);
+}
+
+function stopTrackerSim() {
+  if (trackerSimInterval) {
+    clearInterval(trackerSimInterval);
+    trackerSimInterval = null;
+  }
+  store.trackerConnected = false;
+  const alertsEl = document.getElementById("trackerAlerts");
+  if (alertsEl) alertsEl.innerHTML = "";
+  renderTopBar();
+  renderTrackerPanel();
+}
+
+function initTrackerControls() {
+  const startBtn = document.getElementById("trackerStart");
+  const stopBtn = document.getElementById("trackerStop");
+  if (startBtn) startBtn.addEventListener("click", startTrackerSim);
+  if (stopBtn) stopBtn.addEventListener("click", stopTrackerSim);
 }
 
 // ===========================================================================
@@ -1107,7 +1295,13 @@ document.addEventListener("visibilitychange", () => {
 // 10. CSV EXPORT
 // ===========================================================================
 
-document.getElementById("btnExportCSV").addEventListener("click", () => {
+function csvCell(value) {
+  const s = String(value ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+const exportCsvBtn = document.getElementById("btnExportCSV");
+if (exportCsvBtn) exportCsvBtn.addEventListener("click", () => {
   if (!store.plan || !store.plan.vehicles) {
     toast("No plan to export.", "error", 3000);
     return;
@@ -1119,15 +1313,15 @@ document.getElementById("btnExportCSV").addEventListener("click", () => {
       const s = v.stops[i];
       const leg = tl[i] || { leg_km: 0, eta_min: 0 };
       rows.push([
-        esc(v.vehicle),
-        s.seq,
-        esc(s.label || s.code),
-        esc(s.source),
-        s.wet_kg || 0,
-        s.dry_kg || 0,
-        s.san_kg || 0,
-        leg.leg_km || 0,
-        leg.eta_min || 0,
+        csvCell(v.vehicle),
+        csvCell(s.seq),
+        csvCell(s.label || s.code),
+        csvCell(s.source || ""),
+        csvCell(s.wet_kg || 0),
+        csvCell(s.dry_kg || 0),
+        csvCell(s.san_kg || 0),
+        csvCell(leg.leg_km || 0),
+        csvCell(leg.eta_min || 0),
       ].join(","));
     }
   }
@@ -1152,6 +1346,8 @@ function init() {
   initOptimizerForm();
   initAddCheckpointMode();
   initSearchAndFilters();
+  initMapOverlayControls();
+  initTrackerControls();
 
   // Top bar collapse toggle
   const collapseToggle = document.getElementById("collapseToggle");

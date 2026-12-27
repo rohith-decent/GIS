@@ -10,19 +10,25 @@
 <body>
   <!-- ===== TOP BAR ===== -->
   <header class="topbar" id="topbar">
-    <div class="brand">
-      <div class="brand-mark">GW</div>
-      <span>GIS Waste Ops Dashboard</span>
-    </div>
+    <a href="index.html" class="brand">
+      <span class="brand-mark">SW</span>
+      <span class="brand-text">
+        <span class="brand-title">Smart Waste GIS</span>
+        <span class="brand-sub">Operations Dashboard</span>
+      </span>
+    </a>
 
-    <div class="topbar-center">
-      <div id="targetDayChip" class="badge badge-open" aria-live="polite">TARGET DAY: —</div>
-      <div id="frozenBadge" class="badge badge-open" aria-live="polite">OPEN</div>
-      <div id="countdown" class="countdown" aria-live="polite">—</div>
-    </div>
+    <nav class="nav-pills" aria-label="Primary navigation">
+      <a href="index.html" class="nav-pill">Demo</a>
+      <a href="admin.html" class="nav-pill active">Operations</a>
+      <a href="citizen.html" class="nav-pill">Citizen</a>
+    </nav>
 
     <div class="topbar-right">
-      <div id="connBadge" class="badge badge-reconnecting" title="Tracker connection">● RECONNECTING</div>
+      <div id="targetDayChip" class="badge badge-day" aria-live="polite">Day: —</div>
+      <div id="frozenBadge" class="badge badge-open" aria-live="polite">OPEN</div>
+      <div id="countdown" class="countdown" aria-live="polite">—</div>
+      <div id="connBadge" class="badge badge-reconnecting" title="Tracker connection">OFFLINE</div>
       <div id="routingBadge" class="badge badge-routing" title="Routing source">ROUTING: —</div>
     </div>
   </header>
@@ -35,75 +41,74 @@
       <button class="collapse-toggle" id="collapseToggle" aria-label="Collapse sidebar" aria-pressed="false">◀</button>
 
       <div class="sidebar-inner" id="sidebarInner">
-        <!-- SEARCH + FILTERS -->
-        <div class="card">
-          <div class="sidebar-title">Search &amp; filters</div>
-          <div class="form-group">
-            <label for="searchInput">Search stops (label, name, code)</label>
-            <input type="search" id="searchInput" placeholder="e.g. H-101 or North Zone" aria-label="Search stops" />
-          </div>
-          <div class="form-group">
-            <label>Status</label>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="chip-btn status-chip" data-status="confirmed" aria-pressed="false">Confirmed</button>
-              <button class="chip-btn status-chip" data-status="pending" aria-pressed="false">Pending</button>
-              <button class="chip-btn status-chip" data-status="planned" aria-pressed="false">Planned</button>
-              <button class="chip-btn status-chip" data-status="visited" aria-pressed="false">Visited</button>
-              <button class="chip-btn status-chip" data-status="unserved" aria-pressed="false">Unserved</button>
-              <button class="chip-btn status-chip" data-status="excluded" aria-pressed="false">Excluded</button>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Waste type</label>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="chip-btn waste-chip-btn" data-waste="wet" aria-pressed="false">Wet</button>
-              <button class="chip-btn waste-chip-btn" data-waste="dry" aria-pressed="false">Dry</button>
-              <button class="chip-btn waste-chip-btn" data-waste="sanitary" aria-pressed="false">Sanitary</button>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Source</label>
-            <div style="display:flex; gap:6px;">
-              <button class="chip-btn source-chip" data-source="citizen" aria-pressed="false">Citizen</button>
-              <button class="chip-btn source-chip" data-source="manual" aria-pressed="false">Manual</button>
-            </div>
-          </div>
-          <div class="form-group">
-            <label>Area</label>
-            <div id="areaChipContainer" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
-          </div>
-          <div style="display:flex; gap:6px; margin-top:var(--space-2);">
-            <button class="btn btn-ghost btn-sm" id="clearFilters">Clear filters</button>
-            <button class="btn btn-secondary btn-sm" id="applyFilters">Apply</button>
-          </div>
-          <div id="filterSummary" class="form-hint" style="margin-top:var(--space-2);"></div>
-        </div>
-
-        <!-- STOPS TAB PANEL -->
+        <!-- TABS -->
         <div class="tabs" id="tabs" role="tablist" aria-label="Workspace tabs">
-          <button class="tab-btn active" role="tab" aria-selected="true" id="tab-stops">Stops</button>
-          <button class="tab-btn" role="tab" aria-selected="false" id="tab-plan">Plan</button>
-          <button class="tab-btn" role="tab" aria-selected="false" id="tab-routes">Routes</button>
-          <button class="tab-btn" role="tab" aria-selected="false" id="tab-tracker">Tracker</button>
+          <button class="tab-btn active" role="tab" aria-selected="true" id="tab-stops" data-tab="stops">Stops</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-plan" data-tab="plan">Plan</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-routes" data-tab="routes">Routes</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-tracker" data-tab="tracker">Tracker</button>
         </div>
 
         <!-- TAB: STOPS -->
         <section id="panel-stops" class="tab-panel" aria-labelledby="tab-stops" style="display:block;">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); margin-bottom:var(--space-3);">
-            <div class="sidebar-title">Stops</div>
-            <button class="btn btn-primary" id="addCheckpointToggle" aria-pressed="false">+ Add checkpoint</button>
+            <div class="sidebar-title" style="margin-bottom:0;">Stops</div>
+            <button class="btn btn-primary btn-sm" id="addCheckpointToggle" aria-pressed="false">+ Add checkpoint</button>
           </div>
-          <div id="addCheckpointBanner" class="add-checkpoint-banner" role="status" aria-live="polite">
-            <span>Click the map to place a checkpoint.</span>
-            <button class="btn btn-ghost btn-sm" id="cancelAddCheckpoint">Cancel</button>
-          </div>
+          <!-- SEARCH + FILTERS (collapsible to avoid congestion) -->
+          <details class="card filter-card" id="filterCard">
+            <summary class="sidebar-title" style="cursor:pointer; margin-bottom:0; display:flex; align-items:center; justify-content:space-between;">
+              <span>Search &amp; filters</span>
+              <span id="filterSummary" class="form-hint" style="text-transform:none; letter-spacing:0; margin-top:0;">No filters</span>
+            </summary>
+            <div style="margin-top:var(--space-3);">
+              <div class="form-group">
+                <label for="searchInput">Search stops (label, name, code)</label>
+                <input type="search" id="searchInput" placeholder="e.g. H-101 or Yelahanka" aria-label="Search stops" />
+              </div>
+              <div class="form-group">
+                <label>Status</label>
+                <div class="chip-row">
+                  <button type="button" class="chip-btn status-chip" data-status="confirmed" aria-pressed="false">Confirmed</button>
+                  <button type="button" class="chip-btn status-chip" data-status="pending" aria-pressed="false">Pending</button>
+                  <button type="button" class="chip-btn status-chip" data-status="planned" aria-pressed="false">Planned</button>
+                  <button type="button" class="chip-btn status-chip" data-status="visited" aria-pressed="false">Visited</button>
+                  <button type="button" class="chip-btn status-chip" data-status="unserved" aria-pressed="false">Unserved</button>
+                  <button type="button" class="chip-btn status-chip" data-status="excluded" aria-pressed="false">Excluded</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Waste type</label>
+                <div class="chip-row">
+                  <button type="button" class="chip-btn waste-chip-btn" data-waste="wet" aria-pressed="false">Wet</button>
+                  <button type="button" class="chip-btn waste-chip-btn" data-waste="dry" aria-pressed="false">Dry</button>
+                  <button type="button" class="chip-btn waste-chip-btn" data-waste="sanitary" aria-pressed="false">Sanitary</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Source</label>
+                <div class="chip-row">
+                  <button type="button" class="chip-btn source-chip" data-source="citizen" aria-pressed="false">Citizen</button>
+                  <button type="button" class="chip-btn source-chip" data-source="manual" aria-pressed="false">Manual</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Area</label>
+                <div id="areaChipContainer" class="chip-row"></div>
+              </div>
+              <div style="display:flex; gap:6px; margin-top:var(--space-2);">
+                <button type="button" class="btn btn-ghost btn-sm" id="clearFilters">Clear filters</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="applyFilters">Apply</button>
+              </div>
+            </div>
+          </details>
           <div id="stopsCount" class="form-hint" style="margin-bottom:var(--space-2);">Showing <span id="stopsShown">0</span> of <span id="stopsTotal">0</span></div>
           <div id="stopList" class="stop-list"></div>
           <div id="stopListEmpty" class="empty-state" style="display:none;">
             <div class="empty-icon">📭</div>
             <h3>No stops match these filters</h3>
             <p>Adjust your search or filters, or clear them.</p>
-            <button class="btn btn-primary" id="clearFiltersFromEmpty">Clear filters</button>
+            <button class="btn btn-primary btn-sm" id="clearFiltersFromEmpty">Clear filters</button>
           </div>
         </section>
 
@@ -123,30 +128,30 @@
             </div>
             <div class="form-group">
               <label>Wet capacity (kg)</label>
-              <input type="number" id="optWetCap" value="500" min="1" />
+              <input type="number" id="optWetCap" value="200" min="1" />
               <div class="form-hint">Compartment capacity for wet waste.</div>
             </div>
             <div class="form-group">
               <label>Dry capacity (kg)</label>
-              <input type="number" id="optDryCap" value="500" min="1" />
+              <input type="number" id="optDryCap" value="150" min="1" />
               <div class="form-hint">Compartment capacity for dry waste.</div>
             </div>
             <div class="form-group">
               <label>Sanitary capacity (kg)</label>
-              <input type="number" id="optSanCap" value="500" min="1" />
+              <input type="number" id="optSanCap" value="100" min="1" />
               <div class="form-hint">Compartment capacity for sanitary waste.</div>
             </div>
             <div class="form-group">
               <label>Solver time (seconds, 1&ndash;60)</label>
-              <input type="number" id="optTimeLimit" value="30" min="1" max="60" />
+              <input type="number" id="optTimeLimit" value="5" min="1" max="60" />
               <div class="form-hint">Maximum time the solver runs.</div>
             </div>
             <div style="display:flex; gap:var(--space-2); margin-bottom:var(--space-3);">
               <button class="btn btn-secondary btn-sm" id="optResetDefaults">Reset to defaults</button>
             </div>
             <div id="optErrors" class="form-error" style="display:none;"></div>
-            <button class="btn btn-primary" id="optGenerate" style="width:100%;" disabled>Generate route</button>
-            <div id="optSpinner" style="margin-top:var(--space-2); text-align:center; color:var(--slate-400); font-size:var(--text-xs); display:none;">Optimizing&hellip;</div>
+            <button class="btn btn-primary" id="optGenerate" style="width:100%;">Generate route</button>
+            <div id="optSpinner" style="margin-top:var(--space-2); text-align:center; color:var(--slate-400); font-size:var(--text-xs); display:none;">Optimizing…</div>
           </div>
           <div id="planKPIs" style="margin-top:var(--space-4);"></div>
         </section>
@@ -169,11 +174,12 @@
         <section id="panel-tracker" class="tab-panel" aria-labelledby="tab-tracker" style="display:none;">
           <div class="sidebar-title">Live tracker</div>
           <div style="display:flex; gap:var(--space-2); margin-bottom:var(--space-3);">
-            <button class="btn btn-success" id="trackerStart">▶ Start sim</button>
-            <button class="btn btn-danger" id="trackerStop">■ Stop sim</button>
+            <button class="btn btn-success btn-sm" id="trackerStart">▶ Start sim</button>
+            <button class="btn btn-danger btn-sm" id="trackerStop">■ Stop sim</button>
           </div>
           <div id="trackerStatus" class="form-hint">Tracker not running.</div>
           <div id="trackerVehicles" style="margin-top:var(--space-2);"></div>
+          <div id="trackerAlerts" style="margin-top:var(--space-2);"></div>
         </section>
 
         <!-- KPI SUMMARY CARDS (shown on Stops tab) -->
@@ -188,6 +194,12 @@
     <!-- MAP AREA -->
     <main class="map-area" id="mapArea">
       <div id="map" aria-label="Operations map" role="region" aria-roledescription="map"></div>
+
+      <!-- Add checkpoint banner (floats cleanly at top center of map) -->
+      <div id="addCheckpointBanner" class="add-checkpoint-banner" role="status" aria-live="polite">
+        <span>Click the map to place a checkpoint.</span>
+        <button class="btn btn-ghost btn-sm" id="cancelAddCheckpoint">Cancel</button>
+      </div>
 
       <!-- Map controls -->
       <div class="map-overlay" id="mapOverlay">
@@ -246,7 +258,7 @@
       </div>
       <div class="form-group">
         <label>Code</label>
-        <input type="text" id="dlgCode" readonly style="background:var(--slate-900);" />
+        <input type="text" id="dlgCode" readonly />
       </div>
       <div class="form-group">
         <label>Latitude</label>

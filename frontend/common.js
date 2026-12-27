@@ -43,24 +43,37 @@ window.esc = esc;
 async function fetchJson(url, opts = {}) {
   const headers = { "Content-Type": "application/json", ...opts.headers };
   const res = await fetch(url, { ...opts, headers });
+  if (res.status === 204) return null;
+
+  let body = null;
   let detail = `HTTP ${res.status}`;
   try {
-    const body = await res.json();
-    detail = body.detail || body.message || detail;
+    body = await res.json();
+    if (body && typeof body === "object") {
+      let d = body.detail || body.message || detail;
+      if (Array.isArray(d)) {
+        d = d.map((item) => item.msg || JSON.stringify(item)).join("; ");
+      }
+      detail = String(d);
+    }
   } catch (_) {
     detail = res.statusText || detail;
   }
+
   if (!res.ok) {
     const err = new Error(detail);
     err.status = res.status;
     err.detail = detail;
     throw err;
   }
-  if (res.status === 204) return null;
-  return res.json();
+  return body;
 }
 
-const API_BASE = "http://127.0.0.1:8000/api";
+const API_BASE =
+  (window.location.port === "5500" || window.location.protocol === "file:")
+    ? "http://127.0.0.1:8000/api"
+    : "/api";
+window.API_BASE = API_BASE;
 
 /**
  * Call a relative API path.
@@ -223,25 +236,27 @@ function confirmDialog(message, onConfirm, opts = {}) {
     okBtn.removeEventListener("click", onOk);
     cancelBtn.removeEventListener("click", onCancel);
     closeBtn.removeEventListener("click", onClose2);
-    dlg.remove();
+    if (dlg.parentNode) dlg.remove();
   };
 
   const onOk = () => {
-    cleanup();
-    if (onConfirm) onConfirm();
-    closeDialog(dlg, triggerEl);
+    closeDialog(dlg, triggerEl, () => {
+      cleanup();
+      if (onConfirm) onConfirm();
+    });
   };
   const onCancel = () => {
-    cleanup();
-    closeDialog(dlg, triggerEl);
+    closeDialog(dlg, triggerEl, cleanup);
   };
-  const onClose2 = () => { cleanup(); closeDialog(dlg, triggerEl); };
+  const onClose2 = () => {
+    closeDialog(dlg, triggerEl, cleanup);
+  };
 
   okBtn.addEventListener("click", onOk);
   cancelBtn.addEventListener("click", onCancel);
   closeBtn.addEventListener("click", onClose2);
 
-  openDialog(dlg, triggerEl, cleanup);
+  openDialog(dlg, triggerEl);
 }
 
 window.openDialog = openDialog;
@@ -291,6 +306,46 @@ const store = {
 window.store = store;
 
 /**
+ * Normalise a backend optimization result into the unified plan shape used
+ * by the dashboard.
+ * @param {object|null} rawPlan
+ * @returns {object|null}
+ */
+function normalizePlan(rawPlan) {
+  if (!rawPlan) return null;
+  const routes = rawPlan.vehicles || rawPlan.routes || [];
+  const kpis = rawPlan.kpis || rawPlan.metrics || {};
+  const vehicles = routes.map((r) => {
+    const stops = r.stops || r.stop_sequence || [];
+    return {
+      vehicle: r.vehicle || r.vehicle_id || "VEHICLE",
+      color: r.color || "#0284c7",
+      stops_count: r.stops_count != null ? r.stops_count : stops.filter((s) => s.kind === "stop").length,
+      stops,
+      stop_timeline: r.stop_timeline || stops,
+      polyline: r.polyline || [],
+      distance_km: r.distance_km != null ? r.distance_km : 0,
+      duration_min: r.duration_min != null ? r.duration_min : 0,
+      fuel_l: r.fuel_l != null ? r.fuel_l : 0,
+      co2_kg: r.co2_kg != null ? r.co2_kg : 0,
+      load_kg: r.load_kg != null ? r.load_kg : 0,
+      capacity_kg: r.capacity_kg != null ? r.capacity_kg : 0,
+      utilization_pct: r.utilization_pct != null ? r.utilization_pct : 0,
+    };
+  });
+  return {
+    ...rawPlan,
+    vehicles,
+    kpis,
+    routing_source: rawPlan.routing_source || null,
+    unserved: rawPlan.unserved || [],
+    stale: Boolean(rawPlan.stale),
+  };
+}
+
+window.normalizePlan = normalizePlan;
+
+/**
  * Normalise raw API checkpoints into unified stop items with the standard
  * status vocabulary.
  * @param {object} apiState - Full GET /api/state response.
@@ -320,32 +375,40 @@ function computeStops(apiState, plan = null) {
   }
   if (plan && plan.unserved) {
     for (const u of plan.unserved) {
-      unservedCodes.add(u.label || u.code || u.source);
+      unservedCodes.add(u.code || u.label || u.source);
     }
   }
 
   const isFrozen = apiState.target_locked === true || apiState.cutoff_frozen === true;
+  const reachedAll = new Set();
+  for (const pos of Object.values(store.liveTelemetry || {})) {
+    if (pos && Array.isArray(pos.reached_codes)) {
+      for (const c of pos.reached_codes) reachedAll.add(c);
+    }
+  }
 
   return checkpoints.map((cp) => {
-    const code = cp.code || cp.id;
-    const isManual = cp.source === "manual" || (cp.id && cp.id >= 1000);
+    const code = cp.code || String(cp.id);
+    const isManual = cp.source === "manual";
     const active = cp.active !== false;
-    const wet = cp.wet_kg != null ? cp.wet_kg : (cp.demand_kg || 0);
-    const dry = cp.dry_kg != null ? cp.dry_kg : 0;
-    const san = cp.san_kg != null ? cp.san_kg : 0;
+    const confirmedYes = cp.confirmed_yes != null ? Boolean(cp.confirmed_yes) : (cp.put_out != null ? Boolean(cp.put_out) : null);
+    const stream = String(cp.waste_stream || "WET").toUpperCase();
+    const demandKg = Number(cp.demand_kg || 0);
+    const hasSplit = cp.wet_kg != null || cp.dry_kg != null || cp.san_kg != null;
+    const wet = hasSplit ? Number(cp.wet_kg || 0) : (stream === "WET" ? demandKg : 0);
+    const dry = hasSplit ? Number(cp.dry_kg || 0) : (stream === "DRY" ? demandKg : 0);
+    const san = hasSplit ? Number(cp.san_kg || 0) : (stream === "SANITARY" ? demandKg : 0);
 
     // Status derivation (unified vocabulary)
     let status;
     if (!active) {
       status = "excluded";
-    } else if (!isManual && (cp.put_out === false || cp.put_out === null)) {
+    } else if (confirmedYes === false) {
       status = "excluded";
-    } else if (!isManual && cp.put_out === true) {
+    } else if (confirmedYes === true) {
       status = "confirmed";
-    } else if (isManual) {
-      status = "pending";
     } else {
-      status = "confirmed";
+      status = "pending";
     }
 
     if (planStops.has(code)) {
@@ -354,16 +417,11 @@ function computeStops(apiState, plan = null) {
     if (unservedCodes.has(code)) {
       status = "unserved";
     }
-
-    // Visited only while tracker/sim running (not persisted)
-    const planStop = planStops.get(code);
-    if (store.trackerConnected && planStop && planStop.seq > 0) {
-      const vehiclePos = store.liveTelemetry[planStop.vehicle];
-      if (vehiclePos && vehiclePos.next_stop > planStop.seq) {
-        status = "visited";
-      }
+    if (reachedAll.has(code)) {
+      status = "visited";
     }
 
+    const planStop = planStops.get(code);
     const wasteTypes = [];
     if (wet > 0) wasteTypes.push("wet");
     if (dry > 0) wasteTypes.push("dry");
@@ -372,7 +430,7 @@ function computeStops(apiState, plan = null) {
     return {
       id: cp.id,
       code,
-      label: cp.label || code,
+      label: cp.label || cp.name || code,
       lat: cp.lat,
       lon: cp.lon,
       rawLat: cp.raw_lat,
@@ -384,8 +442,8 @@ function computeStops(apiState, plan = null) {
       san_kg: san,
       area: cp.area || "",
       createdAt: cp.created_at || "",
-      confirmedYes: cp.put_out,
-      wasteStream: cp.waste_stream || "",
+      confirmedYes,
+      wasteStream: stream,
       snapDistanceM: cp.snap_distance_m || 0,
       planStop,
       wasteTypes,
@@ -481,17 +539,17 @@ function computeKPIs(apiState, plan, stops) {
     optimizedFuel = plan.kpis.optimized_fuel_l ?? null;
     reductionPct = plan.kpis.fuel_reduction_pct ?? null;
     co2Saved = plan.kpis.co2_saved_daily_kg ?? null;
-    baselineAllFuel = plan.kpis.baseline_all_fuel_l ?? null;
-    reductionAllPct = plan.kpis.reduction_vs_all_households ?? null;
+    baselineAllFuel = plan.kpis.baseline_all_fuel_l ?? plan.kpis.baseline_fuel_l ?? null;
+    reductionAllPct = plan.kpis.reduction_vs_all_stops ?? plan.kpis.reduction_vs_all_households ?? null;
   }
 
-  const yesCount = stops.filter((s) => s.status === "confirmed" || s.status === "planned").length;
+  const yesCount = stops.filter((s) => s.status === "confirmed" || s.status === "planned" || s.status === "visited").length;
 
   return {
     confirmedPickups: {
       value: yesCount,
       unit: "pickups",
-      caption: `Target day · ${apiState.target_locked ? "FROZEN" : "OPEN"}`,
+      caption: `Target day · ${(apiState && (apiState.target_locked || apiState.cutoff_frozen)) ? "FROZEN" : "OPEN"}`,
     },
     manualCheckpoints: {
       value: `${manualActive} / ${manualTotal}`,
@@ -499,9 +557,9 @@ function computeKPIs(apiState, plan, stops) {
       caption: "Active / total manual checkpoints",
     },
     pendingPickups: {
-      value: plannedCount > 0 ? plannedCount : "-",
+      value: plannedCount > 0 ? plannedCount : (visitedCount > 0 ? 0 : "-"),
       unit: "stops",
-      caption: plannedCount > 0 ? "Awaiting vehicle arrival" : plan ? "Generate a route" : "No plan yet",
+      caption: plannedCount > 0 ? "Awaiting vehicle arrival" : plan ? "All planned stops visited" : "No plan yet",
     },
     activeVehicles: {
       value: `${liveVehicles} / ${vehiclesInPlan}`,
@@ -518,10 +576,10 @@ function computeKPIs(apiState, plan, stops) {
         ? `${Math.max(0, baselineFuel - optimizedFuel).toFixed(2)} L`
         : "-",
       unit: "L saved",
-      caption: (reductionPct != null ? `${reductionPct}% vs fixed-order baseline · modelled, not measured` : "No baseline data"),
-      value2: co2Saved != null ? `${co2Saved} kg CO₂` : null,
-      value3: (baselineAllFuel != null && reductionAllPct != null)
-        ? `+${reductionAllPct}% vs all-households plan`
+      caption: (reductionPct != null ? `${reductionPct}% vs baseline · modelled` : "No baseline data"),
+      value2: co2Saved != null ? `${co2Saved} kg CO₂ saved` : null,
+      value3: (reductionAllPct != null)
+        ? `${reductionAllPct}% distance vs all-stops`
         : null,
     },
   };
@@ -592,12 +650,16 @@ class LayerManager {
     }
   }
 
-  clearAll() {
+  clearMarkers() {
     for (const [, entry] of this.markers) {
       const group = this.layers[entry.layerName];
       if (group) group.removeLayer(entry.marker);
     }
     this.markers.clear();
+  }
+
+  clearAll() {
+    this.clearMarkers();
     for (const [, line] of this.polylines) {
       this.layers.routes.removeLayer(line);
     }

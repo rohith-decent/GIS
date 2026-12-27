@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Citizen Waste Confirmation — Smart Waste GIS</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="citizen-page">
+  <header class="topbar">
+    <a href="index.html" class="brand">
+      <span class="brand-mark">SW</span>
+      <span class="brand-text">
+        <span class="brand-title">Smart Waste GIS</span>
+        <span class="brand-sub">Citizen Pickup Portal</span>
+      </span>
+    </a>
+
+    <nav class="nav-pills" aria-label="Primary navigation">
+      <a href="index.html" class="nav-pill">Demo</a>
+      <a href="admin.html" class="nav-pill">Operations</a>
+      <a href="citizen.html" class="nav-pill active">Citizen</a>
+    </nav>
+
+    <div class="topbar-right">
+      <span class="badge badge-open">Daily Cutoff · 6:00 AM</span>
+    </div>
+  </header>
+
+  <main class="citizen-main">
+    <div class="citizen-container">
+      <div class="citizen-hero">
+        <h1>Daily Waste Pickup</h1>
+        <p>Confirm whether your household has waste ready for collection before 6:00 AM so routes stay clean, quick, and efficient.</p>
+      </div>
+
+      <p id="message" class="citizen-status-box" role="status" aria-live="polite"></p>
+
+      <!-- Active Household Confirmation Card -->
+      <section id="confirmSection" hidden class="citizen-confirm-card" aria-live="polite">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:14px;">
+          <div>
+            <div class="section-label" style="color:var(--brand); margin-bottom:2px;">Your Household</div>
+            <h2 id="houseCode" style="font-family:var(--font-serif); font-size:1.35rem; color:var(--ink-primary);"></h2>
+            <p id="houseMeta" style="font-size:0.84rem; color:var(--ink-secondary); margin-top:4px;"></p>
+          </div>
+          <span id="houseStatusPill" class="pill-yes">YES</span>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="yes" class="btn-yes btn-lg" style="font-size:0.9rem;">Yes · Put Out Waste</button>
+          <button type="button" id="no" class="btn-no btn-lg" style="font-size:0.9rem;">No · Skip Today</button>
+        </div>
+      </section>
+
+      <!-- Lookup Existing Household -->
+      <form id="lookupForm" class="citizen-card">
+        <div class="section-label">Returning Household</div>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <input id="lookupCode" type="text" placeholder="Enter your code (e.g. H-101)" aria-label="Household code" style="flex:1;" />
+          <button type="submit" class="btn btn-secondary btn-lg">Find</button>
+        </div>
+        <p class="form-hint" style="margin-top:8px;">Already registered? Look up your household code to update today's pickup.</p>
+      </form>
+
+      <div class="citizen-divider">Or register a new household</div>
+
+      <!-- Register New Household -->
+      <form id="registerForm" class="citizen-card">
+        <div class="section-label" style="margin-bottom:12px;">New Household Registration</div>
+        <div class="form-group">
+          <label for="name">Household name</label>
+          <input id="name" type="text" required maxlength="100" placeholder="e.g. Green Villa" />
+        </div>
+
+        <div class="form-row" style="margin-bottom:12px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="lat">Latitude</label>
+            <input id="lat" type="number" step="any" required placeholder="13.1015" />
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="lon">Longitude</label>
+            <input id="lon" type="number" step="any" required placeholder="77.5975" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="stream">Primary waste stream</label>
+          <select id="stream">
+            <option value="WET">Wet / Organic</option>
+            <option value="DRY">Dry / Recyclable</option>
+            <option value="SANITARY">Sanitary / Hazardous</option>
+          </select>
+        </div>
+
+        <div class="btn-group" style="margin-top:16px;">
+          <button type="button" id="geo" class="btn btn-secondary btn-lg">Use My Location</button>
+          <button type="submit" class="btn btn-primary btn-lg">Register Household</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <script src="common.js"></script>
+  <script>
+    let household = null;
+    const msgEl = document.getElementById("message");
+
+    function showMessage(text, type = "info") {
+      msgEl.textContent = text;
+      msgEl.className = `citizen-status-box visible ${type}`;
+    }
+
+    function showHousehold(h) {
+      household = h;
+      const yes = Boolean(h.confirmed_yes);
+      document.getElementById("houseCode").textContent = h.code;
+      document.getElementById("houseMeta").textContent =
+        `Waste stream: ${h.waste_stream} · Current status: ${yes ? "Scheduled for pickup" : "Skipped today"}`;
+      const pill = document.getElementById("houseStatusPill");
+      pill.textContent = yes ? "YES" : "NO";
+      pill.className = yes ? "pill-yes" : "pill-no";
+      const sec = document.getElementById("confirmSection");
+      sec.hidden = false;
+      sec.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    document.getElementById("geo").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        showMessage("Geolocation is not supported in this browser.", "error");
+        return;
+      }
+      showMessage("Requesting your current location…", "info");
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          document.getElementById("lat").value = pos.coords.latitude.toFixed(6);
+          document.getElementById("lon").value = pos.coords.longitude.toFixed(6);
+          showMessage("Location captured successfully.", "success");
+        },
+        () => {
+          showMessage("Location unavailable. Enter coordinates manually (e.g. 13.1015, 77.5975).", "error");
+        }
+      );
+    });
+
+    document.getElementById("lookupForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const code = document.getElementById("lookupCode").value.trim();
+      if (!code) {
+        showMessage("Please enter a household code.", "error");
+        return;
+      }
+      try {
+        const result = await api(`/households/${encodeURIComponent(code)}`);
+        showHousehold(result.household);
+        showMessage(`Loaded household ${result.household.code}.`, "success");
+      } catch (err) {
+        showMessage(err.message, "error");
+      }
+    });
+
+    document.getElementById("registerForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        const result = await api("/households", {
+          method: "POST",
+          body: JSON.stringify({
+            name: document.getElementById("name").value.trim(),
+            lat: Number(document.getElementById("lat").value),
+            lon: Number(document.getElementById("lon").value),
+            waste_stream: document.getElementById("stream").value
+          })
+        });
+        showHousehold(result.household);
+        showMessage(`Registered! Your household code is ${result.household.code}.`, "success");
+      } catch (err) {
+        showMessage(err.message, "error");
+      }
+    });
+
+    async function confirmPickup(yes) {
+      if (!household) return;
+      try {
+        const res = await api(`/checkpoints/${household.id}/confirm`, {
+          method: "PATCH",
+          body: JSON.stringify({ confirmed_yes: yes, waste_stream: household.waste_stream })
+        });
+        showHousehold(res.checkpoint);
+        showMessage(
+          yes ? "Confirmed YES — your waste pickup is scheduled for today." : "Confirmed NO — skipped today.",
+          "success"
+        );
+      } catch (err) {
+        showMessage(err.message, "error");
+      }
+    }
+
+    document.getElementById("yes").addEventListener("click", () => confirmPickup(true));
+    document.getElementById("no").addEventListener("click", () => confirmPickup(false));
+  </script>
+</body>
+</html>

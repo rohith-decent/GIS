@@ -1,94 +1,51 @@
 # GIS Smart Waste Route Optimizer
 
-A full-stack GIS-based Smart Waste Collection Decision-Support System that optimizes waste collection routes based on citizen-confirmed daily demand, real road networks (OSRM), and constrained multi-vehicle optimization (Google OR-Tools).
+A FastAPI, OR-Tools, Leaflet, and SQLite prototype for planning daily waste collection routes.
 
-## Features
+## Quick start
 
-- **Citizen Daily Demand Interface**: Residents confirm Yes/No + waste stream (Wet/Dry/Sanitary) before a 6:00 AM cutoff
-- **Interactive Map Checkpoint Placement**: Click on Leaflet map to add household checkpoints, automatically snapped to real OSM roads
-- **Real Road-Network Routing**: OSRM asymmetric distance/duration matrices (respecting one-way streets) with haversine fallback
-- **Constrained Multi-Vehicle Optimization**: Google OR-Tools CVRP with capacity and shift duration constraints
-- **Live GPS Vehicle Tracker**: Animated trucks along optimized routes with 5-minute citizen proximity alerts
-- **Baseline vs. Optimized Audit Dashboard**: Quantifies distance, time, fuel, CO2 savings and fleet utilization
+From the repository root in PowerShell:
 
-## Project Structure
-
-```
-smart-waste-gis/
-├── backend/
-│   ├── main.py              # FastAPI server, REST APIs, Live Tracker state
-│   ├── optimizer.py         # Google OR-Tools CVRP solver & baseline comparison
-│   ├── osrm_client.py       # Real road-network matrix & geometry fetcher
-│   ├── database.py          # SQLite persistence layer (zero-config fallback)
-│   └── requirements.txt     # Exact pinned dependencies
-├── frontend/
-│   ├── index.html           # Unified Dashboard: Map, Manual Pins, Citizen UI, Tracker
-│   ├── style.css            # Styles (extracted from index.html)
-│   └── app.js               # Application logic (extracted from index.html)
-└── README.md                # Quick-start commands
-```
-
-## Quick Start
-
-### 1. Install Backend Dependencies
-
-```bash
+```powershell
 cd backend
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+$env:USE_OSRM="1"
+python -m uvicorn main:app --reload --port 8000
 ```
 
-### 2. Start the Backend Server
+Open `http://127.0.0.1:8000/admin.html`, `http://127.0.0.1:8000/index.html`, `http://127.0.0.1:8000/citizen.html`, or `http://127.0.0.1:8000/docs`. No second frontend server is required.
 
-```bash
-uvicorn main:app --reload --port 8000
+## Tests
+
+```powershell
+cd backend
+python -m pip install -r requirements-dev.txt
+$env:USE_OSRM="0"
+$env:DB_PATH="test_waste.db"
+python -m pytest -v
 ```
 
-Verify the API is live by opening `http://127.0.0.1:8000/docs` in your browser.
+## Data and routing
 
-### 3. Open the Frontend Dashboard
+- Optimized routes start at the depot and end at the transfer station.
+- Confirmed stops that do not fit the fleet are reported as unserved; partial plans remain usable.
+- The public OSRM service is optional. Set `OSRM_URL` to a compatible server. Set `USE_OSRM=0` for deterministic local fallback.
+- `DB_PATH` selects the SQLite database. Persistence is enabled and the database is migrated at startup.
+- The default service area is Yelahanka and is configurable with `BBOX_MIN_LAT`, `BBOX_MAX_LAT`, `BBOX_MIN_LON`, and `BBOX_MAX_LON`.
+- The tracker is a client-side simulator unless a driver device posts real telemetry.
 
-```bash
-cd frontend
-python -m http.server 5500
-```
+## Main API
 
-Visit `http://127.0.0.1:5500` in your browser.
+State and mutation: `/api/state`, `/api/checkpoints`, `/api/depot`, `/api/transfer`, `/api/checkpoints/{id}/confirm`, `/api/checkpoints/{id}`, `/api/cutoff/toggle`, `/api/cutoff/auto`.
 
-## Panel Demonstration Script
+Citizen and config: `/api/households`, `/api/households/{code}`, `/api/config`, `/api/health`.
 
-Follow this sequence when presenting to your review panel:
+Planning and tracker: `/api/optimize`, `/api/tracker/telemetry`, `/api/tracker/state`, `/api/tracker/reset`.
 
-1. **Show the Existing Baseline** — Pre-loaded Yelahanka ward map with green (YES) and grey (NO) pins
-2. **Demonstrate the Citizen Interface** — Toggle a household YES→NO, change waste stream, toggle 6 AM Lock to show late edits are rejected
-3. **Interactive Checkpoint Test** — Click **Clear All Pins**, enable **Add House Pin** mode, click map locations to snap checkpoints to real roads
-4. **Run the Multi-Vehicle Optimizer** — Set fleet size (K) and truck capacity, click **Generate Optimized Routes**
-5. **Audit Quantitative Savings** — Review the KPI grid showing distance, fuel, CO2 reductions and fleet utilization improvement
-6. **Launch the Live GPS Tracker** — Click **Start Live GPS** to animate trucks and trigger 5-minute citizen proximity alerts
+## Limitations
 
-## API Endpoints
-
-| Endpoint | Method | Description |
-|---|---|---|
-| `/api/state` | GET | Get full system state (depot, checkpoints, solution, telemetry) |
-| `/api/checkpoints` | POST | Add a manual checkpoint (snapped to nearest road) |
-| `/api/checkpoints/{id}` | DELETE | Remove a specific checkpoint |
-| `/api/checkpoints` | DELETE | Clear all checkpoints |
-| `/api/depot` | POST | Update depot location (snapped to road) |
-| `/api/checkpoints/{id}/confirm` | PATCH | Citizen Yes/No + waste stream confirmation |
-| `/api/cutoff/toggle` | POST | Toggle 6:00 AM demand lock |
-| `/api/optimize` | POST | Run CVRP route optimization |
-| `/api/tracker/telemetry` | POST | Submit live GPS telemetry, get proximity alerts |
-
-## Dependencies
-
-- `fastapi==0.115.0` — Web framework
-- `uvicorn==0.30.6` — ASGI server
-- `ortools==9.11.4210` — Google OR-Tools constraint solver
-- `requests==2.32.3` — HTTP client for OSRM API
-- `pydantic==2.9.2` — Data validation
-
-## Notes
-
-- The public OSRM server (`router.project-osrm.org`) is used for road-network data. If unavailable, the system falls back to haversine-based distance estimates with a 1.35x tortuosity factor.
-- The backend uses in-memory state by default. `database.py` provides a SQLite persistence layer for future use.
-- CORS is configured to allow all origins (suitable for local demo; tighten for production).
+- **Prototype uses SQLite; PostGIS is the production spatial database path.**
+- The public OSRM service is rate-limited and may be unavailable.
+- Reported fuel and CO2 savings are modelled estimates, not measurements.
+- The dashboard tracker is a simulator, not real GPS.
+- This local prototype has no authentication or authorization.
