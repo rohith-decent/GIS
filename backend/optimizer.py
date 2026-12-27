@@ -1,6 +1,7 @@
 from typing import List, Dict
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 from osrm_client import get_road_matrices, get_route_polyline
+from routing import route_timeline
 
 FUEL_RATE_L_PER_KM = 0.276
 CO2_KG_PER_LITER = 2.68
@@ -151,6 +152,18 @@ def optimize_collection_routes(depot: Dict, checkpoints: List[Dict],
             "metrics": {}
         }
 
+    # Context for route timeline computation (additive per-stop fields)
+    index_by_code = {active_points[idx]["code"]: idx for idx in range(n)}
+    service_times_by_code = {
+        active_points[idx]["code"]: service_times[idx] for idx in range(n)
+    }
+    timeline_ctx = {
+        "dist_matrix": dist_matrix,
+        "dur_matrix": dur_matrix,
+        "index_by_code": index_by_code,
+        "service_times_by_code": service_times_by_code,
+    }
+
     # Step 3: Extract Routes, Street Geometries & Per-Vehicle Stats
     colors = ["#2563eb", "#16a34a", "#dc2626", "#9333ea", "#ea580c", "#0891b2"]
     routes_output = []
@@ -205,6 +218,19 @@ def optimize_collection_routes(depot: Dict, checkpoints: List[Dict],
                     }
                     for seq_idx, idx in enumerate(node_indices)
                 ],
+                # Additive per-stop timeline fields (leg_km, leg_min, eta_min)
+                "stop_timeline": route_timeline(
+                    {"stop_sequence": [
+                        {
+                            "seq": seq_idx,
+                            "code": active_points[idx]["code"],
+                            "lat": active_points[idx]["lat"],
+                            "lon": active_points[idx]["lon"],
+                        }
+                        for seq_idx, idx in enumerate(node_indices)
+                    ]},
+                    timeline_ctx,
+                ),
                 "polyline": street_polyline,
                 "distance_km": route_dist_km,
                 "duration_min": round(route_dur_s / 60.0, 1),

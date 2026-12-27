@@ -1,3 +1,5 @@
+import threading
+from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -6,6 +8,9 @@ from osrm_client import snap_to_nearest_road, haversine_meters
 from optimizer import optimize_collection_routes
 
 app = FastAPI(title="GIS Smart Waste Route Optimizer")
+
+# Concurrency guard: only one optimization at a time.
+optimize_lock = threading.Lock()
 
 app.add_middleware(
     CORSMiddleware,
@@ -47,6 +52,19 @@ class CheckpointCreate(BaseModel):
     confirmed_yes: bool = True
     waste_stream: str = "WET"
     demand_kg: float = 20.0
+    area: Optional[str] = None
+    active: bool = True
+
+
+class CheckpointPatch(BaseModel):
+    label: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    wet_kg: Optional[float] = None
+    dry_kg: Optional[float] = None
+    san_kg: Optional[float] = None
+    area: Optional[str] = None
+    active: Optional[bool] = None
 
 
 class CitizenConfirmation(BaseModel):
@@ -97,7 +115,10 @@ def add_manual_checkpoint(payload: CheckpointCreate):
         "confirmed_yes": payload.confirmed_yes,
         "waste_stream": payload.waste_stream.upper(),
         "demand_kg": payload.demand_kg,
-        "service_time": 180
+        "service_time": 180,
+        "area": payload.area,
+        "active": payload.active,
+        "created_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
     STATE["checkpoints"].append(new_cp)
     return {"message": "Checkpoint snapped to road and added", "checkpoint": new_cp}
@@ -107,6 +128,41 @@ def add_manual_checkpoint(payload: CheckpointCreate):
 def delete_checkpoint(checkpoint_id: int):
     STATE["checkpoints"] = [c for c in STATE["checkpoints"] if c["id"] != checkpoint_id]
     return {"message": "Checkpoint removed"}
+
+
+@app.patch("/api/checkpoints/{checkpoint_id}")
+def patch_checkpoint(checkpoint_id: int, payload: CheckpointPatch):
+    """Partially update a checkpoint. Validates kg sum > 0 if any kg field provided."""
+    for cp in STATE["checkpoints"]:
+        if cp["id"] == checkpoint_id:
+            update_data = payload.model_dump(exclude_unset=True)
+
+            # Validate kg sum > 0 if any kg field is being updated
+            kg_fields = ("wet_kg", "dry_kg", "san_kg")
+            if any(k in update_data for k in kg_fields):
+                wet = update_data.get("wet_kg", cp.get("wet_kg", 0.0) or 0.0)
+                dry = update_data.get("dry_kg", cp.get("dry_kg", 0.0) or 0.0)
+                san = update_data.get("san_kg", cp.get("san_kg", 0.0) or 0.0)
+                if (wet + dry + san) <= 0:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="At least one of wet_kg, dry_kg, san_kg must be greater than 0."
+                    )
+
+            # Apply updates
+            for key, value in update_data.items():
+                if key == "label":
+                    cp["code"] = value
+                elif key == "lat":
+                    cp["lat"] = value
+                elif key == "lon":
+                    cp["lon"] = value
+                else:
+                    cp[key] = value
+
+            return {"message": "Checkpoint updated", "checkpoint": cp}
+
+    raise HTTPException(status_code=404, detail="Checkpoint not found")
 
 
 @app.delete("/api/checkpoints")
@@ -152,16 +208,27 @@ def toggle_cutoff(freeze: bool):
 
 @app.post("/api/optimize")
 def run_route_optimization(req: OptimizeRequest):
-    """Freezes demand snapshot and solves CVRP using Google OR-Tools."""
-    result = optimize_collection_routes(
-        depot=STATE["depot"],
-        checkpoints=STATE["checkpoints"],
-        num_vehicles=req.num_vehicles,
-        vehicle_capacity_kg=req.vehicle_capacity_kg,
-        max_shift_min=req.max_shift_min
-    )
-    STATE["latest_solution"] = result
-    return result
+    """Freezes demand snapshot and solves CVRP using Google OR-Tools.
+    Only active checkpoints are loaded as manual stops.
+    Concurrency guard: a second concurrent call returns 409."""
+    if not optimize_lock.acquire(blocking=False):
+        raise HTTPException(
+            status_code=409,
+            detail="An optimization is already running."
+        )
+    try:
+        active_checkpoints = [c for c in STATE["checkpoints"] if c.get("active", True)]
+        result = optimize_collection_routes(
+            depot=STATE["depot"],
+            checkpoints=active_checkpoints,
+            num_vehicles=req.num_vehicles,
+            vehicle_capacity_kg=req.vehicle_capacity_kg,
+            max_shift_min=req.max_shift_min
+        )
+        STATE["latest_solution"] = result
+        return result
+    finally:
+        optimize_lock.release()
 
 
 @app.post("/api/tracker/telemetry")

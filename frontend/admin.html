@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GIS Waste Collection — Operations Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- ===== TOP BAR ===== -->
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <div class="brand-mark">GW</div>
+      <span>GIS Waste Ops Dashboard</span>
+    </div>
+
+    <div class="topbar-center">
+      <div id="targetDayChip" class="badge badge-open" aria-live="polite">TARGET DAY: —</div>
+      <div id="frozenBadge" class="badge badge-open" aria-live="polite">OPEN</div>
+      <div id="countdown" class="countdown" aria-live="polite">—</div>
+    </div>
+
+    <div class="topbar-right">
+      <div id="connBadge" class="badge badge-reconnecting" title="Tracker connection">● RECONNECTING</div>
+      <div id="routingBadge" class="badge badge-routing" title="Routing source">ROUTING: —</div>
+    </div>
+  </header>
+
+  <!-- ===== WORKSPACE ===== -->
+  <div class="workspace" id="workspace">
+
+    <!-- SIDEBAR (desktop right, mobile bottom sheet) -->
+    <aside class="sidebar" id="sidebar" aria-label="Operations workspace">
+      <button class="collapse-toggle" id="collapseToggle" aria-label="Collapse sidebar" aria-pressed="false">◀</button>
+
+      <div class="sidebar-inner" id="sidebarInner">
+        <!-- SEARCH + FILTERS -->
+        <div class="card">
+          <div class="sidebar-title">Search &amp; filters</div>
+          <div class="form-group">
+            <label for="searchInput">Search stops (label, name, code)</label>
+            <input type="search" id="searchInput" placeholder="e.g. H-101 or North Zone" aria-label="Search stops" />
+          </div>
+          <div class="form-group">
+            <label>Status</label>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="chip-btn status-chip" data-status="confirmed" aria-pressed="false">Confirmed</button>
+              <button class="chip-btn status-chip" data-status="pending" aria-pressed="false">Pending</button>
+              <button class="chip-btn status-chip" data-status="planned" aria-pressed="false">Planned</button>
+              <button class="chip-btn status-chip" data-status="visited" aria-pressed="false">Visited</button>
+              <button class="chip-btn status-chip" data-status="unserved" aria-pressed="false">Unserved</button>
+              <button class="chip-btn status-chip" data-status="excluded" aria-pressed="false">Excluded</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Waste type</label>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="chip-btn waste-chip-btn" data-waste="wet" aria-pressed="false">Wet</button>
+              <button class="chip-btn waste-chip-btn" data-waste="dry" aria-pressed="false">Dry</button>
+              <button class="chip-btn waste-chip-btn" data-waste="sanitary" aria-pressed="false">Sanitary</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Source</label>
+            <div style="display:flex; gap:6px;">
+              <button class="chip-btn source-chip" data-source="citizen" aria-pressed="false">Citizen</button>
+              <button class="chip-btn source-chip" data-source="manual" aria-pressed="false">Manual</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Area</label>
+            <div id="areaChipContainer" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
+          </div>
+          <div style="display:flex; gap:6px; margin-top:var(--space-2);">
+            <button class="btn btn-ghost btn-sm" id="clearFilters">Clear filters</button>
+            <button class="btn btn-secondary btn-sm" id="applyFilters">Apply</button>
+          </div>
+          <div id="filterSummary" class="form-hint" style="margin-top:var(--space-2);"></div>
+        </div>
+
+        <!-- STOPS TAB PANEL -->
+        <div class="tabs" id="tabs" role="tablist" aria-label="Workspace tabs">
+          <button class="tab-btn active" role="tab" aria-selected="true" id="tab-stops">Stops</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-plan">Plan</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-routes">Routes</button>
+          <button class="tab-btn" role="tab" aria-selected="false" id="tab-tracker">Tracker</button>
+        </div>
+
+        <!-- TAB: STOPS -->
+        <section id="panel-stops" class="tab-panel" aria-labelledby="tab-stops" style="display:block;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); margin-bottom:var(--space-3);">
+            <div class="sidebar-title">Stops</div>
+            <button class="btn btn-primary" id="addCheckpointToggle" aria-pressed="false">+ Add checkpoint</button>
+          </div>
+          <div id="addCheckpointBanner" class="add-checkpoint-banner" role="status" aria-live="polite">
+            <span>Click the map to place a checkpoint.</span>
+            <button class="btn btn-ghost btn-sm" id="cancelAddCheckpoint">Cancel</button>
+          </div>
+          <div id="stopsCount" class="form-hint" style="margin-bottom:var(--space-2);">Showing <span id="stopsShown">0</span> of <span id="stopsTotal">0</span></div>
+          <div id="stopList" class="stop-list"></div>
+          <div id="stopListEmpty" class="empty-state" style="display:none;">
+            <div class="empty-icon">📭</div>
+            <h3>No stops match these filters</h3>
+            <p>Adjust your search or filters, or clear them.</p>
+            <button class="btn btn-primary" id="clearFiltersFromEmpty">Clear filters</button>
+          </div>
+        </section>
+
+        <!-- TAB: PLAN -->
+        <section id="panel-plan" class="tab-panel" aria-labelledby="tab-plan" style="display:none;">
+          <div class="sidebar-title">Route planning</div>
+          <div class="card">
+            <div class="form-group">
+              <label>Vehicles (1&ndash;10)</label>
+              <input type="number" id="optVehicles" value="2" min="1" max="10" />
+              <div class="form-hint">Number of trucks to dispatch.</div>
+            </div>
+            <div class="form-group">
+              <label>Shift hours (0.5&ndash;16)</label>
+              <input type="number" id="optShift" value="8" min="0.5" max="16" step="0.5" />
+              <div class="form-hint">Maximum shift duration per vehicle.</div>
+            </div>
+            <div class="form-group">
+              <label>Wet capacity (kg)</label>
+              <input type="number" id="optWetCap" value="500" min="1" />
+              <div class="form-hint">Compartment capacity for wet waste.</div>
+            </div>
+            <div class="form-group">
+              <label>Dry capacity (kg)</label>
+              <input type="number" id="optDryCap" value="500" min="1" />
+              <div class="form-hint">Compartment capacity for dry waste.</div>
+            </div>
+            <div class="form-group">
+              <label>Sanitary capacity (kg)</label>
+              <input type="number" id="optSanCap" value="500" min="1" />
+              <div class="form-hint">Compartment capacity for sanitary waste.</div>
+            </div>
+            <div class="form-group">
+              <label>Solver time (seconds, 1&ndash;60)</label>
+              <input type="number" id="optTimeLimit" value="30" min="1" max="60" />
+              <div class="form-hint">Maximum time the solver runs.</div>
+            </div>
+            <div style="display:flex; gap:var(--space-2); margin-bottom:var(--space-3);">
+              <button class="btn btn-secondary btn-sm" id="optResetDefaults">Reset to defaults</button>
+            </div>
+            <div id="optErrors" class="form-error" style="display:none;"></div>
+            <button class="btn btn-primary" id="optGenerate" style="width:100%;" disabled>Generate route</button>
+            <div id="optSpinner" style="margin-top:var(--space-2); text-align:center; color:var(--slate-400); font-size:var(--text-xs); display:none;">Optimizing&hellip;</div>
+          </div>
+          <div id="planKPIs" style="margin-top:var(--space-4);"></div>
+        </section>
+
+        <!-- TAB: ROUTES -->
+        <section id="panel-routes" class="tab-panel" aria-labelledby="tab-routes" style="display:none;">
+          <div class="sidebar-title">Routes</div>
+          <div id="routesList" class="route-list"></div>
+          <div id="routesEmpty" class="empty-state" style="display:none;">
+            <div class="empty-icon">🛣️</div>
+            <h3>No routes yet</h3>
+            <p>Generate a route from the Plan tab.</p>
+          </div>
+          <div id="csvExport" style="margin-top:var(--space-3); text-align:center;">
+            <button class="btn btn-secondary btn-sm" id="btnExportCSV">Export CSV</button>
+          </div>
+        </section>
+
+        <!-- TAB: TRACKER -->
+        <section id="panel-tracker" class="tab-panel" aria-labelledby="tab-tracker" style="display:none;">
+          <div class="sidebar-title">Live tracker</div>
+          <div style="display:flex; gap:var(--space-2); margin-bottom:var(--space-3);">
+            <button class="btn btn-success" id="trackerStart">▶ Start sim</button>
+            <button class="btn btn-danger" id="trackerStop">■ Stop sim</button>
+          </div>
+          <div id="trackerStatus" class="form-hint">Tracker not running.</div>
+          <div id="trackerVehicles" style="margin-top:var(--space-2);"></div>
+        </section>
+
+        <!-- KPI SUMMARY CARDS (shown on Stops tab) -->
+        <section id="panel-kpis" style="margin-top:var(--space-4); border-top:1px solid var(--slate-700); padding-top:var(--space-3);">
+          <div class="sidebar-title">Overview</div>
+          <div id="kpiCards" class="summary-grid"></div>
+        </section>
+
+      </div>
+    </aside>
+
+    <!-- MAP AREA -->
+    <main class="map-area" id="mapArea">
+      <div id="map" aria-label="Operations map" role="region" aria-roledescription="map"></div>
+
+      <!-- Map controls -->
+      <div class="map-overlay" id="mapOverlay">
+        <button class="map-btn" id="layerHouseholds" title="Households layer" aria-pressed="true">H</button>
+        <button class="map-btn active" id="layerCheckpoints" title="Checkpoints layer" aria-pressed="true">C</button>
+        <button class="map-btn active" id="layerRoutes" title="Routes layer" aria-pressed="true">R</button>
+        <button class="map-btn active" id="layerVehicles" title="Vehicles layer" aria-pressed="true">V</button>
+        <button class="map-btn" id="fitToData" title="Fit map to data">⤢</button>
+      </div>
+
+      <!-- Routing source banner -->
+      <div class="routing-banner fallback" id="routingBanner" role="status" aria-live="polite">
+        <span class="dot"></span>
+        <span id="routingBannerText">Routing: straight-line estimate, distances are approximate</span>
+      </div>
+
+      <!-- Stale plan badge -->
+      <div class="stale-badge" id="staleBadge" role="status" aria-live="polite">
+        <span>⚠</span><span>Plan may be outdated — data changed since last optimization</span>
+      </div>
+
+      <!-- Global error banner -->
+      <div class="error-banner" id="errorBanner" role="alert" aria-live="assertive">
+        <span>⚠ Cannot reach the server</span>
+        <button class="btn btn-ghost btn-sm" id="retryBtn">Retry</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- ===== MOBILE BOTTOM TAB BAR ===== -->
+  <nav class="bottom-tab-bar" id="bottomTabBar" style="display:none;">
+    <button class="bottom-tab-btn active" data-tab="stops" aria-label="Stops">
+      <span class="tab-icon">📋</span><span>Stops</span>
+    </button>
+    <button class="bottom-tab-btn" data-tab="plan" aria-label="Plan">
+      <span class="tab-icon">🗺️</span><span>Plan</span>
+    </button>
+    <button class="bottom-tab-btn" data-tab="routes" aria-label="Routes">
+      <span class="tab-icon">🛣️</span><span>Routes</span>
+    </button>
+    <button class="bottom-tab-btn" data-tab="tracker" aria-label="Tracker">
+      <span class="tab-icon">🚛</span><span>Tracker</span>
+    </button>
+  </nav>
+
+  <!-- ===== CHECKPOINT DETAILS DIALOG ===== -->
+  <dialog id="checkpointDialog" aria-labelledby="checkpointDialogTitle">
+    <div class="dialog-header">
+      <h2 id="checkpointDialogTitle">Checkpoint details</h2>
+      <button class="dialog-close" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+      <div class="form-group">
+        <label>Label</label>
+        <input type="text" id="dlgLabel" />
+      </div>
+      <div class="form-group">
+        <label>Code</label>
+        <input type="text" id="dlgCode" readonly style="background:var(--slate-900);" />
+      </div>
+      <div class="form-group">
+        <label>Latitude</label>
+        <input type="number" id="dlgLat" step="any" />
+      </div>
+      <div class="form-group">
+        <label>Longitude</label>
+        <input type="number" id="dlgLon" step="any" />
+      </div>
+      <div class="form-group">
+        <label>Area</label>
+        <input type="text" id="dlgArea" maxlength="40" />
+      </div>
+      <div class="form-group" style="display:flex; gap:var(--space-2);">
+        <div style="flex:1;">
+          <label>Wet (kg)</label>
+          <input type="number" id="dlgWet" step="0.1" min="0" />
+        </div>
+        <div style="flex:1;">
+          <label>Dry (kg)</label>
+          <input type="number" id="dlgDry" step="0.1" min="0" />
+        </div>
+        <div style="flex:1;">
+          <label>Sanitary (kg)</label>
+          <input type="number" id="dlgSan" step="0.1" min="0" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Status</label>
+        <span id="dlgStatus" class="status-badge status-planned">Planned</span>
+      </div>
+      <div class="form-group">
+        <label>Source</label>
+        <span id="dlgSource">—</span>
+      </div>
+      <div class="form-group">
+        <label>Created</label>
+        <span id="dlgCreated">—</span>
+      </div>
+      <p class="form-hint" id="dlgReadOnlyHint" style="display:none;">Citizen household — read-only. Answer and stream can only be changed on the citizen page before the 6:00 AM cutoff.</p>
+    </div>
+    <div class="dialog-footer">
+      <button class="btn btn-ghost btn-sm" id="dlgBtnCancel">Close</button>
+      <button class="btn btn-secondary btn-sm" id="dlgBtnEdit">Edit</button>
+      <button class="btn btn-secondary btn-sm" id="dlgBtnDrag">Drag to relocate</button>
+      <button class="btn btn-secondary btn-sm" id="dlgBtnExclude">Exclude</button>
+      <button class="btn btn-danger btn-sm" id="dlgBtnDelete">Delete</button>
+    </div>
+  </dialog>
+
+  <!-- ===== ADD CHECKPOINT FORM (inline, shown in Stops tab) ===== -->
+  <dialog id="addCheckpointDialog" aria-labelledby="addCheckpointDialogTitle">
+    <div class="dialog-header">
+      <h2 id="addCheckpointDialogTitle">Add checkpoint</h2>
+      <button class="dialog-close" aria-label="Close">×</button>
+    </div>
+    <div class="dialog-body">
+      <div class="form-group">
+        <label>Label <span style="color:var(--danger);">*</span></label>
+        <input type="text" id="acLabel" placeholder="e.g. North Zone collection point" />
+      </div>
+      <div class="form-group">
+        <label>Code</label>
+        <input type="text" id="acCode" placeholder="Auto-generated if blank" />
+      </div>
+      <div class="form-group">
+        <label>Latitude</label>
+        <input type="number" id="acLat" step="any" />
+      </div>
+      <div class="form-group">
+        <label>Longitude</label>
+        <input type="number" id="acLon" step="any" />
+      </div>
+      <div class="form-group">
+        <label>Area (max 40 chars)</label>
+        <input type="text" id="acArea" maxlength="40" />
+      </div>
+      <div class="form-group" style="display:flex; gap:var(--space-2);">
+        <div style="flex:1;">
+          <label>Wet (kg)</label>
+          <input type="number" id="acWet" step="0.1" min="0" />
+        </div>
+        <div style="flex:1;">
+          <label>Dry (kg)</label>
+          <input type="number" id="acDry" step="0.1" min="0" />
+        </div>
+        <div style="flex:1;">
+          <label>Sanitary (kg)</label>
+          <input type="number" id="acSan" step="0.1" min="0" />
+        </div>
+      </div>
+      <div class="form-error" id="acError" style="display:none;"></div>
+    </div>
+    <div class="dialog-footer">
+      <button class="btn btn-ghost btn-sm" id="acBtnCancel">Cancel</button>
+      <button class="btn btn-secondary btn-sm" id="acBtnSaveAnother">Save &amp; add another</button>
+      <button class="btn btn-primary btn-sm" id="acBtnSave">Save</button>
+    </div>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="common.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>
